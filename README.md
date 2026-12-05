@@ -6,7 +6,7 @@ Arisa2 기반 카카오톡 봇 Go 프레임워크
 
 ### 준비
 
-- Go 1.24 이상
+- Go 1.26 이상
 - 실행 중인 Arisa2 서버 (기본 주소 `127.0.0.1:3005`)
 
 ### 설치
@@ -55,7 +55,7 @@ func main() {
 
 ### `Bot` (`mio.Create`)
 - `On("chat" | "feed", handler)` — 이벤트 핸들러 등록 (`func(chat, channel)` / `func(chat)`)
-- `Start(ctx)` / `Close()` — 이벤트 수신, 고루틴 병렬 처리, 자동 재연결
+- `Start(ctx)` / `Close()` — 이벤트 수신, 고루틴 병렬 처리, 초기 연결 및 끊김 시 자동 재연결
 - `GetAot()` — `DeviceUUID`, `AccessToken` 조회
 
 ### `ChatContext` (`chat`)

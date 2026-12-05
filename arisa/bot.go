@@ -283,14 +283,27 @@ func (b *Bot) Start(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
-	if err := b.client.HealthCheck(ctx); err != nil {
-		return err
-	}
-
-	b.refreshWatermark(ctx)
-	b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermark)
-
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		if err := b.client.HealthCheck(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			b.logf("[go-arisa] health check failed: %v; reconnecting in %s", err, b.reconnectDelay)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(b.reconnectDelay):
+			}
+			continue
+		}
+
+		b.refreshWatermark(ctx)
+		b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermark)
+
 		err := b.consume(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -305,8 +318,6 @@ func (b *Bot) Start(ctx context.Context) error {
 			return nil
 		case <-time.After(b.reconnectDelay):
 		}
-
-		b.refreshWatermark(ctx)
 	}
 }
 

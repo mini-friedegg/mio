@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -116,25 +115,7 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 }
 
 func rowInt64(row map[string]any, key string) int64 {
-	switch v := row[key].(type) {
-	case int64:
-		return v
-	case int:
-		return int64(v)
-	case float64:
-		return int64(v)
-	case string:
-		s := strings.TrimSpace(v)
-		if s == "" || s == "<nil>" || s == "null" {
-			return 0
-		}
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return 0
-		}
-		return n
-	}
-	return 0
+	return anyToInt64(row[key])
 }
 
 func rowString(row map[string]any, key string) string {

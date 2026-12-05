@@ -262,10 +262,31 @@ func anyToInt64(v any) int64 {
 	switch n := v.(type) {
 	case int64:
 		return n
+	case int:
+		return int64(n)
+	case int32:
+		return int64(n)
+	case uint64:
+		return int64(n)
 	case float64:
 		return int64(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
+		return 0
 	case string:
-		id, _ := strconv.ParseInt(n, 10, 64)
+		s := strings.TrimSpace(n)
+		if s == "" || s == "<nil>" || s == "null" {
+			return 0
+		}
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return 0
+		}
 		return id
 	default:
 		return 0
