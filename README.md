@@ -22,7 +22,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os/signal"
 	"syscall"
@@ -40,11 +39,6 @@ func main() {
 	bot.On("chat", func(chat *mio.ChatContext, channel *mio.Channel) {
 		if chat.Message == "!ㅎㅇ" {
 			chat.Reply("안녕하세요 " + chat.User.Name + "님!")
-		} else if chat.Message == "!사진" {
-			channel.SendMedia("./frog.jpg")
-		} else if chat.Message == "!읽은사람" {
-			users, _ := chat.GetReadMembers()
-			channel.Send(fmt.Sprintf("읽은 사람: %d명", len(users)))
 		}
 	})
 
