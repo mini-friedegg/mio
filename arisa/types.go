@@ -82,8 +82,9 @@ type User struct {
 }
 
 type Channel struct {
-	client *Client
-	bot    *Bot
+	client    *Client
+	bot       *Bot
+	lookupErr error
 
 	ID          int64
 	Type        string

@@ -165,6 +165,10 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 
 func (b *Bot) Client() *Client { return b.client }
 
+func (b *Bot) GetChannel(target any) *Channel {
+	return resolveChannel(b.client, b, target)
+}
+
 func (b *Bot) GetAot() (*Aot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

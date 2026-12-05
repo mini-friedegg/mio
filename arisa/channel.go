@@ -12,10 +12,34 @@ func (ch *Channel) callCtx() (context.Context, context.CancelFunc) {
 }
 
 func (ch *Channel) requireClient() (*Client, error) {
-	if ch == nil || ch.client == nil {
+	if ch == nil {
+		return nil, fmt.Errorf("arisa: channel is nil")
+	}
+	if ch.lookupErr != nil {
+		return nil, ch.lookupErr
+	}
+	if ch.client == nil {
 		return nil, fmt.Errorf("arisa: channel is not bound to a client")
 	}
 	return ch.client, nil
+}
+
+func (ch *Channel) Err() error {
+	if ch == nil {
+		return fmt.Errorf("arisa: channel is nil")
+	}
+	return ch.lookupErr
+}
+
+func (ch *Channel) Reply(message string, threadID ...int64) error {
+	return ch.Send(message, threadID...)
+}
+
+func (ch *Channel) GetChannel(target any) *Channel {
+	if ch == nil {
+		return &Channel{lookupErr: fmt.Errorf("arisa: channel is nil")}
+	}
+	return resolveChannel(ch.client, ch.bot, target)
 }
 
 func (ch *Channel) Send(message string, threadID ...int64) error {
