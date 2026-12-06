@@ -1,3 +1,4 @@
 *.log
 bot
 arisa/channel_test.go
+arisa/reply_test.go
