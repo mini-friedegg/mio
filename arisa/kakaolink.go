@@ -1,7 +1,6 @@
 package arisa
 
-// KakaoLink support ported from huni-ee/nazu (src/kakaolink/kakaolink.ts),
-// which in turn follows ye-seola/kakaolink-py and naijun0403/kakaolink.
+// KakaoLink client implemented referencing https://github.com/huni-ee/nazu
 
 import (
 	"context"
@@ -21,10 +20,8 @@ import (
 )
 
 const (
-	// KakaoLinkTalkVersion is the KakaoTalk version sent with KakaoLink auth calls.
 	KakaoLinkTalkVersion = "26.10.1"
-	// KakaoLinkAndroidSDK is the Android SDK version sent with KakaoLink auth calls.
-	KakaoLinkAndroidSDK = 34
+	KakaoLinkAndroidSDK  = 34
 
 	kakaoLinkWebViewUA = "Mozilla/5.0 (Linux; Android 14; SM-S908N Build/UP1A.231005.007; wv) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 " +
@@ -39,7 +36,6 @@ var (
 	ErrKakaoLinkSend             = errors.New("arisa: kakaolink send failed")
 )
 
-// KakaoLinkSearchFrom limits where a receiver is searched.
 type KakaoLinkSearchFrom string
 
 const (
@@ -48,7 +44,6 @@ const (
 	KakaoLinkSearchChatRooms KakaoLinkSearchFrom = "CHATROOMS"
 )
 
-// KakaoLinkSearchRoomType limits the chat room types a receiver is searched in.
 type KakaoLinkSearchRoomType string
 
 const (
@@ -64,28 +59,20 @@ type kakaoLinkSendConfig struct {
 	searchRoomType KakaoLinkSearchRoomType
 }
 
-// KakaoLinkSendOption adjusts one KakaoLink send call.
 type KakaoLinkSendOption func(*kakaoLinkSendConfig)
 
-// WithKakaoLinkSearchExact chooses whether the receiver name must match exactly.
-// The default is true.
 func WithKakaoLinkSearchExact(exact bool) KakaoLinkSendOption {
 	return func(c *kakaoLinkSendConfig) { c.searchExact = exact }
 }
 
-// WithKakaoLinkSearchFrom limits the search to friends, chat rooms, or both.
 func WithKakaoLinkSearchFrom(from KakaoLinkSearchFrom) KakaoLinkSendOption {
 	return func(c *kakaoLinkSendConfig) { c.searchFrom = from }
 }
 
-// WithKakaoLinkSearchRoomType limits the chat room types searched.
 func WithKakaoLinkSearchRoomType(roomType KakaoLinkSearchRoomType) KakaoLinkSendOption {
 	return func(c *kakaoLinkSendConfig) { c.searchRoomType = roomType }
 }
 
-// KakaoLink sends KakaoTalk message templates (KakaoLink) to a chat room or
-// friend, using the credential of the connected Arisa client. Create it with
-// Client.KakaoLink or Bot.KakaoLink, call Init once, then Send.
 type KakaoLink struct {
 	client *Client
 	appKey string
@@ -97,16 +84,12 @@ type KakaoLink struct {
 	http   *http.Client
 }
 
-// KakaoLink creates a KakaoLink sender for this client. appKey is the Kakao
-// Developers JavaScript key and origin is the web platform domain registered
-// for it.
 func (c *Client) KakaoLink(appKey, origin string) *KakaoLink {
 	k := &KakaoLink{client: c, appKey: appKey, origin: origin}
 	k.resetSession()
 	return k
 }
 
-// KakaoLink creates a KakaoLink sender bound to this bot's client.
 func (b *Bot) KakaoLink(appKey, origin string) *KakaoLink {
 	if b == nil {
 		return nil
@@ -119,13 +102,10 @@ func (k *KakaoLink) resetSession() {
 	k.http = &http.Client{Jar: jar, Timeout: 60 * time.Second}
 }
 
-// Init logs in to KakaoLink with the Arisa credential. It is safe to call more
-// than once.
 func (k *KakaoLink) Init() error {
 	return k.InitContext(context.Background())
 }
 
-// InitContext is Init with a caller-provided context.
 func (k *KakaoLink) InitContext(ctx context.Context) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
@@ -146,13 +126,10 @@ func (k *KakaoLink) InitContext(ctx context.Context) error {
 	return nil
 }
 
-// Send sends the KakaoTalk template templateID with templateArgs to the room or
-// friend named receiverName. Init must have completed first.
 func (k *KakaoLink) Send(receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	return k.SendContext(context.Background(), receiverName, templateID, templateArgs, opts...)
 }
 
-// SendContext is Send with a caller-provided context.
 func (k *KakaoLink) SendContext(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
@@ -200,8 +177,6 @@ func (k *KakaoLink) SendContext(ctx context.Context, receiverName string, templa
 	return k.sendPicker(ctx, k.appKey, picker.ShortKey, picker.Checksum, picker.CSRFToken, receiver)
 }
 
-// SendKakaoLink sends a KakaoLink template to this channel's room. It logs in
-// first when needed.
 func (ch *Channel) SendKakaoLink(appKey, origin string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if ch == nil {
 		return fmt.Errorf("arisa: channel is nil")

@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// DeleteContext describes a message deletion feed (KakaoTalk feedType 14).
-// DeletedChat is the original message resolved from the feed payload, or looked
-// up through the Arisa server when the payload does not carry it.
 type DeleteContext struct {
 	Channel *Channel
 	Sender  *User
@@ -25,7 +22,6 @@ type DeleteContext struct {
 	err error
 }
 
-// Err reports why DeletedChat could not be resolved, if it could not.
 func (d *DeleteContext) Err() error {
 	if d == nil {
 		return fmt.Errorf("arisa: delete context is nil")
@@ -33,7 +29,6 @@ func (d *DeleteContext) Err() error {
 	return d.err
 }
 
-// JoinContext describes users joining a channel (KakaoTalk feedType 1 and 4).
 type JoinContext struct {
 	Channel   *Channel
 	JoinUsers []*User
@@ -41,8 +36,6 @@ type JoinContext struct {
 	Raw       *FeedEvent
 }
 
-// LeaveContext describes a user leaving a channel (KakaoTalk feedType 2).
-// IsKicked reports a group-chat kick, which KakaoTalk delivers as a leave feed.
 type LeaveContext struct {
 	Channel   *Channel
 	LeaveUser *User
@@ -53,12 +46,8 @@ type LeaveContext struct {
 	kicked bool
 }
 
-// IsKicked reports whether the leave was a group-chat kick.
-func (l *LeaveContext) IsKicked() bool {
-	return l != nil && l.kicked
-}
+func (l *LeaveContext) IsKicked() bool { return l != nil && l.kicked }
 
-// KickContext describes an OpenChat kick (KakaoTalk feedType 6).
 type KickContext struct {
 	Channel    *Channel
 	KickedUser *User
@@ -67,9 +56,6 @@ type KickContext struct {
 	Raw        *FeedEvent
 }
 
-// InviteContext describes an invitation to a normal group chat (KakaoTalk
-// feedType 1 in a MultiChat room). InviteUser is the inviter and InvitedUser is
-// the first invited user for convenience.
 type InviteContext struct {
 	Channel      *Channel
 	InviteUser   *User
@@ -78,10 +64,6 @@ type InviteContext struct {
 	Raw          *FeedEvent
 }
 
-// RevisedContext describes an edited message (KakaoTalk feedType 25). OriginText
-// is the text of the revision before the edit, RevisedText is the current text,
-// and RevisedLog is the current message as a ChatContext. Its Revisions still
-// carry every earlier revision.
 type RevisedContext struct {
 	Channel *Channel
 	Sender  *User
@@ -97,7 +79,6 @@ type RevisedContext struct {
 	err error
 }
 
-// Err reports why RevisedLog could not be resolved, if it could not.
 func (r *RevisedContext) Err() error {
 	if r == nil {
 		return fmt.Errorf("arisa: revised context is nil")
@@ -112,136 +93,72 @@ type KickHandler func(*KickContext) error
 type InviteHandler func(*InviteContext) error
 type RevisedHandler func(*RevisedContext) error
 
-// OnDelete registers a handler for message deletion feeds.
+func adaptHandler[H ~func(*T) error, T any](event string, handler any) H {
+	switch fn := handler.(type) {
+	case nil:
+		var zero H
+		return zero
+	case H:
+		return fn
+	case func(*T) error:
+		return H(fn)
+	case func(*T):
+		return func(v *T) error { fn(v); return nil }
+	default:
+		panic(fmt.Sprintf("arisa: %s unsupported handler type %T", event, handler))
+	}
+}
+
+func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, ev *T) {
+	for _, h := range handlers {
+		if err := h(ev); err != nil {
+			b.logf("[go-arisa] %s handler error: %v", event, err)
+		}
+	}
+}
+
 func (b *Bot) OnDelete(handler any) *Bot {
-	if h := adaptDeleteHandler(handler); h != nil {
+	if h := adaptHandler[DeleteHandler, DeleteContext]("OnDelete", handler); h != nil {
 		b.deleteHandlers = append(b.deleteHandlers, h)
 	}
 	return b
 }
 
-// OnJoin registers a handler for channel join feeds.
 func (b *Bot) OnJoin(handler any) *Bot {
-	if h := adaptJoinHandler(handler); h != nil {
+	if h := adaptHandler[JoinHandler, JoinContext]("OnJoin", handler); h != nil {
 		b.joinHandlers = append(b.joinHandlers, h)
 	}
 	return b
 }
 
-// OnLeave registers a handler for channel leave feeds.
 func (b *Bot) OnLeave(handler any) *Bot {
-	if h := adaptLeaveHandler(handler); h != nil {
+	if h := adaptHandler[LeaveHandler, LeaveContext]("OnLeave", handler); h != nil {
 		b.leaveHandlers = append(b.leaveHandlers, h)
 	}
 	return b
 }
 
-// OnKick registers a handler for OpenChat kick feeds.
 func (b *Bot) OnKick(handler any) *Bot {
-	if h := adaptKickHandler(handler); h != nil {
+	if h := adaptHandler[KickHandler, KickContext]("OnKick", handler); h != nil {
 		b.kickHandlers = append(b.kickHandlers, h)
 	}
 	return b
 }
 
-// OnInvite registers a handler for invite feeds.
 func (b *Bot) OnInvite(handler any) *Bot {
-	if h := adaptInviteHandler(handler); h != nil {
+	if h := adaptHandler[InviteHandler, InviteContext]("OnInvite", handler); h != nil {
 		b.inviteHandlers = append(b.inviteHandlers, h)
 	}
 	return b
 }
 
-// OnRevised registers a handler for message edit feeds (feedType 25). OnFeed
-// keeps receiving the same event.
 func (b *Bot) OnRevised(handler any) *Bot {
-	if h := adaptRevisedHandler(handler); h != nil {
+	if h := adaptHandler[RevisedHandler, RevisedContext]("OnRevised", handler); h != nil {
 		b.revisedHandlers = append(b.revisedHandlers, h)
 	}
 	return b
 }
 
-func adaptDeleteHandler(handler any) DeleteHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case DeleteHandler:
-		return fn
-	case func(*DeleteContext):
-		return func(c *DeleteContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnDelete unsupported handler type %T", handler))
-	}
-}
-
-func adaptJoinHandler(handler any) JoinHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case JoinHandler:
-		return fn
-	case func(*JoinContext):
-		return func(c *JoinContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnJoin unsupported handler type %T", handler))
-	}
-}
-
-func adaptLeaveHandler(handler any) LeaveHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case LeaveHandler:
-		return fn
-	case func(*LeaveContext):
-		return func(c *LeaveContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnLeave unsupported handler type %T", handler))
-	}
-}
-
-func adaptKickHandler(handler any) KickHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case KickHandler:
-		return fn
-	case func(*KickContext):
-		return func(c *KickContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnKick unsupported handler type %T", handler))
-	}
-}
-
-func adaptInviteHandler(handler any) InviteHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case InviteHandler:
-		return fn
-	case func(*InviteContext):
-		return func(c *InviteContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnInvite unsupported handler type %T", handler))
-	}
-}
-
-func adaptRevisedHandler(handler any) RevisedHandler {
-	switch fn := handler.(type) {
-	case nil:
-		return nil
-	case RevisedHandler:
-		return fn
-	case func(*RevisedContext):
-		return func(c *RevisedContext) error { fn(c); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: OnRevised unsupported handler type %T", handler))
-	}
-}
-
-// dispatchFeed runs every generic OnFeed handler first, then the dedicated
-// delete/join/leave/kick/invite/revised handlers. OnFeed keeps receiving all
-// feeds.
 func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 	if feed == nil {
 		return
@@ -273,119 +190,55 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 		if d.err != nil {
 			b.logf("[go-arisa] delete feed: resolve message %d: %v", d.DeletedID, d.err)
 		}
-		for _, h := range b.deleteHandlers {
-			if err := h(d); err != nil {
-				b.logf("[go-arisa] delete handler error: %v", err)
-			}
-		}
+		runHandlers(b, "delete", b.deleteHandlers, d)
 
 	case payload.GetMessageChanged() != nil:
 		r := newRevisedContext(ctx, b.client, b, feed)
 		if r.err != nil {
 			b.logf("[go-arisa] revised feed: resolve message %d: %v", r.MessageID, r.err)
 		}
-		for _, h := range b.revisedHandlers {
-			if err := h(r); err != nil {
-				b.logf("[go-arisa] revised handler error: %v", err)
-			}
-		}
+		runHandlers(b, "revised", b.revisedHandlers, r)
 
 	case payload.GetUserJoined() != nil:
-		joined := payload.GetUserJoined()
-		channel := bindFeedChannel(b.client, b, feed.Channel)
-		joinedUsers := usersFromFeedUsers(joined.GetJoinedUsers())
+		channel := bindChannel(b.client, b, feed.Channel)
+		joinedUsers := usersFromFeedUsers(payload.GetUserJoined().GetJoinedUsers())
 
-		// OnJoin is only for OpenMultiChat ("OM") joins.
 		if strings.EqualFold(channel.Type, "OM") {
-			j := &JoinContext{
-				Channel:   channel,
-				JoinUsers: joinedUsers,
-				Sender:    feed.Author,
-				Raw:       feed,
-			}
-			for _, h := range b.joinHandlers {
-				if err := h(j); err != nil {
-					b.logf("[go-arisa] join handler error: %v", err)
-				}
-			}
+			j := &JoinContext{Channel: channel, JoinUsers: joinedUsers, Sender: feed.Author, Raw: feed}
+			runHandlers(b, "join", b.joinHandlers, j)
 			return
 		}
-
-		// FeedType 1 in a normal group chat is an invitation.
 		if strings.EqualFold(channel.Type, "MultiChat") && len(b.inviteHandlers) > 0 {
-			i := &InviteContext{
-				Channel:      channel,
-				InviteUser:   feed.Author,
-				InvitedUsers: joinedUsers,
-				Raw:          feed,
-			}
+			i := &InviteContext{Channel: channel, InviteUser: feed.Author, InvitedUsers: joinedUsers, Raw: feed}
 			if len(joinedUsers) > 0 {
 				i.InvitedUser = joinedUsers[0]
 			}
-			for _, h := range b.inviteHandlers {
-				if err := h(i); err != nil {
-					b.logf("[go-arisa] invite handler error: %v", err)
-				}
-			}
+			runHandlers(b, "invite", b.inviteHandlers, i)
 		}
 
 	case payload.GetUserLeft() != nil:
-		left := payload.GetUserLeft()
 		l := &LeaveContext{
-			Channel:   bindFeedChannel(b.client, b, feed.Channel),
-			LeaveUser: userFromFeedUser(left.GetLeftMember()),
+			Channel:   bindChannel(b.client, b, feed.Channel),
+			LeaveUser: userFromFeedUser(payload.GetUserLeft().GetLeftMember()),
 			Sender:    feed.Author,
 			Raw:       feed,
 		}
 		l.kicked = resolveLeaveKicked(ctx, b, l)
-		for _, h := range b.leaveHandlers {
-			if err := h(l); err != nil {
-				b.logf("[go-arisa] leave handler error: %v", err)
-			}
-		}
+		runHandlers(b, "leave", b.leaveHandlers, l)
 
 	case payload.GetUserKicked() != nil:
 		kicked := payload.GetUserKicked()
 		k := &KickContext{
-			Channel:    bindFeedChannel(b.client, b, feed.Channel),
+			Channel:    bindChannel(b.client, b, feed.Channel),
 			KickedUser: userFromFeedUser(kicked.GetKickedUser()),
 			KickedBy:   userFromProto(kicked.GetKickedBy()),
 			Sender:     feed.Author,
 			Raw:        feed,
 		}
-		for _, h := range b.kickHandlers {
-			if err := h(k); err != nil {
-				b.logf("[go-arisa] kick handler error: %v", err)
-			}
-		}
+		runHandlers(b, "kick", b.kickHandlers, k)
 	}
 }
 
-func bindFeedChannel(c *Client, b *Bot, ch *Channel) *Channel {
-	if ch == nil {
-		return &Channel{client: c, bot: b}
-	}
-	cp := *ch
-	cp.client = c
-	cp.bot = b
-	if cp.Name == "" {
-		if cp.PrivateName != "" {
-			cp.Name = cp.PrivateName
-		} else if cp.ID != 0 {
-			cp.Name = fmt.Sprintf("%d", cp.ID)
-		}
-	}
-	return &cp
-}
-
-// resolveLeaveKicked reports whether a user_left feed was a group-chat kick.
-//
-// KakaoTalk stores a MultiChat kick in chat_logs as a feedType 2 payload with
-// "kicked": true, but the Arisa FeedEvent proto (FeedUserLeft) carries only the
-// left member, so the flag never arrives on its own. Read the leave payload back
-// from chat_logs and match it to the member that left. A feed can reach the
-// client just before its chat_logs row is visible, so one short retry follows a
-// miss.
 func resolveLeaveKicked(ctx context.Context, b *Bot, l *LeaveContext) bool {
 	if b == nil || b.client == nil || l == nil || l.Channel == nil || l.LeaveUser == nil {
 		return false
@@ -415,9 +268,6 @@ func resolveLeaveKicked(ctx context.Context, b *Bot, l *LeaveContext) bool {
 	return false
 }
 
-// lookupLeaveKicked reads the newest leave payloads of a channel and reports
-// whether the one for userID carries the kick flag. found is false when no
-// matching leave payload was visible yet.
 func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) (kicked bool, found bool, err error) {
 	rows, err := c.RawQuery(ctx,
 		"SELECT message, v FROM chat_logs WHERE chat_id = ? AND type = 0 AND v LIKE '%DELMEM%' ORDER BY _id DESC LIMIT 6",
@@ -430,7 +280,7 @@ func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) 
 		if ciphertext == "" {
 			continue
 		}
-		authorID := anyToInt64(row["user_id"])
+		authorID := toInt64(row["user_id"])
 		if authorID == 0 {
 			authorID = userID
 		}
@@ -438,18 +288,13 @@ func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) 
 		if err != nil {
 			return false, false, err
 		}
-		kicked, found = leaveKickFromPayload(plain, userID)
-		if found {
+		if kicked, found = leaveKickFromPayload(plain, userID); found {
 			return kicked, true, nil
 		}
 	}
 	return false, false, nil
 }
 
-// leaveKickFromPayload reports whether a chat_logs leave payload belongs to
-// userID and, if it does, whether it is marked as a kick. A kick payload carries
-// "kicked": true next to the leaving member (MultiChat); voluntary leaves omit
-// the flag.
 func leaveKickFromPayload(plain string, userID int64) (kicked bool, found bool) {
 	var payload struct {
 		FeedType int  `json:"feedType"`
@@ -467,15 +312,14 @@ func leaveKickFromPayload(plain string, userID int64) (kicked bool, found bool) 
 	return payload.Kicked, true
 }
 
-// decryptChatLog decrypts a chat_logs message with the enc value its metadata
-// column (v) carries. KakaoTalk encrypts each log for its author, so the row's
-// user_id must be passed along or the server returns the ciphertext unchanged.
 func decryptChatLog(ctx context.Context, c *Client, ciphertext string, meta any, userID int64) (string, error) {
-	var enc uint32
-	if s, ok := meta.(string); ok && s != "" {
-		var m struct {
+	var (
+		m struct {
 			Enc uint32 `json:"enc"`
 		}
+		enc uint32
+	)
+	if s, ok := meta.(string); ok && s != "" {
 		if err := json.Unmarshal([]byte(s), &m); err != nil {
 			return "", fmt.Errorf("arisa: decode chat_logs metadata: %w", err)
 		}
@@ -486,16 +330,15 @@ func decryptChatLog(ctx context.Context, c *Client, ciphertext string, meta any,
 
 func newDeleteContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *DeleteContext {
 	d := &DeleteContext{
-		Channel: bindFeedChannel(c, b, feed.Channel),
+		Channel: bindChannel(c, b, feed.Channel),
 		Sender:  feed.Author,
 		Raw:     feed,
 	}
-	if feed.Raw == nil || feed.Raw.GetFeed() == nil || feed.Raw.GetFeed().GetMessageDeleted() == nil {
+	payload := feed.Raw.GetFeed().GetMessageDeleted()
+	if payload == nil {
 		d.err = fmt.Errorf("arisa: not a message deleted feed")
 		return d
 	}
-
-	payload := feed.Raw.GetFeed().GetMessageDeleted()
 	d.DeletedID = payload.GetMessageId()
 
 	if prev := payload.GetPreviousMessage(); prev != nil {
@@ -512,11 +355,11 @@ func newDeleteContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *
 		return d
 	}
 	me, err := c.GetMessage(ctx, d.Channel.ID, d.DeletedID)
-	if err != nil {
+	switch {
+	case err != nil:
 		d.err = err
 		return d
-	}
-	if me == nil {
+	case me == nil:
 		d.err = fmt.Errorf("arisa: deleted message %d not found", d.DeletedID)
 		return d
 	}
@@ -529,16 +372,15 @@ func newDeleteContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *
 
 func newRevisedContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *RevisedContext {
 	r := &RevisedContext{
-		Channel: bindFeedChannel(c, b, feed.Channel),
+		Channel: bindChannel(c, b, feed.Channel),
 		Sender:  feed.Author,
 		Raw:     feed,
 	}
-	if feed.Raw == nil || feed.Raw.GetFeed() == nil || feed.Raw.GetFeed().GetMessageChanged() == nil {
+	payload := feed.Raw.GetFeed().GetMessageChanged()
+	if payload == nil {
 		r.err = fmt.Errorf("arisa: not a message changed feed")
 		return r
 	}
-
-	payload := feed.Raw.GetFeed().GetMessageChanged()
 	r.MessageID = payload.GetMessageId()
 	r.TargetRevision = payload.GetTargetRevision()
 
@@ -547,11 +389,12 @@ func newRevisedContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) 
 		snapshot = messageFromProto(changed)
 	} else if c != nil && r.Channel != nil && r.Channel.ID != 0 && r.MessageID != 0 {
 		me, err := c.GetMessage(ctx, r.Channel.ID, r.MessageID)
-		if err != nil {
+		switch {
+		case err != nil:
 			r.err = err
-		} else if me == nil {
+		case me == nil:
 			r.err = fmt.Errorf("arisa: revised message %d not found", r.MessageID)
-		} else {
+		default:
 			snapshot = me
 		}
 	}
@@ -568,23 +411,18 @@ func newRevisedContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) 
 	return r
 }
 
-// previousRevisionText returns the last revision text before targetRevision.
 func previousRevisionText(message *MessageEvent, targetRevision int64) string {
 	if message == nil {
 		return ""
 	}
-	var (
-		bestRevision int64 = -1
-		bestText     string
-	)
+	best := Revision{Revision: -1}
 	for _, revision := range message.Revisions {
 		if targetRevision > 0 && revision.Revision >= targetRevision {
 			continue
 		}
-		if revision.Revision >= bestRevision {
-			bestRevision = revision.Revision
-			bestText = revision.Message
+		if revision.Revision >= best.Revision {
+			best = revision
 		}
 	}
-	return bestText
+	return best.Message
 }

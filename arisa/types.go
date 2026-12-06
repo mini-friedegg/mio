@@ -21,16 +21,13 @@ const (
 type MediaMode int32
 
 const (
-	MediaSingle MediaMode = MediaMode(arisav1.MediaMode_MEDIA_MODE_SINGLE)
-
+	MediaSingle   MediaMode = MediaMode(arisav1.MediaMode_MEDIA_MODE_SINGLE)
 	MediaMultiple MediaMode = MediaMode(arisav1.MediaMode_MEDIA_MODE_MULTIPLE)
 )
 
 type MediaFile struct {
 	Name string
-
 	MIME string
-
 	Data []byte
 }
 
@@ -81,8 +78,6 @@ type User struct {
 	Type            string
 	LinkID          int64
 
-	// Extra fields mirrored from DBManager's UserInfoType (.d.ts).
-	// Only the values the Arisa server exposes through Member are populated.
 	CustomName              string
 	StatusMessage           string
 	FullProfileImageURL     string
@@ -107,8 +102,6 @@ type Channel struct {
 	Name        string
 	PrivateName string
 
-	// Extra fields mirrored from DBManager's ChannelCommon (.d.ts).
-	// Only the values the Arisa server exposes through Channel are populated.
 	CustomName         string
 	PrivateMeta        any
 	LastLogID          int64
@@ -156,14 +149,10 @@ type MessageEvent struct {
 	Author   *User
 	Text     string
 
-	Attachment map[string]any
-
+	Attachment    map[string]any
 	AttachmentRaw string
+	Revisions     []Revision
 
-	Revisions []Revision
-
-	// Extra fields mirrored from DBManager's ChatType (.d.ts).
-	// ChatID and UserID are filled from Channel and Author.
 	ChatID     int64
 	UserID     int64
 	CreatedAt  string
@@ -199,14 +188,10 @@ func (m *MessageEvent) AttachmentString(key string) string {
 	if m == nil {
 		return ""
 	}
-	if v, ok := m.Attachment[key].(string); ok {
-		return v
-	}
-	return ""
+	s, _ := m.Attachment[key].(string)
+	return s
 }
 
-// AttachmentInt64 reads an int64-ish attachment field, accepting JSON numbers
-// and numeric strings.
 func (m *MessageEvent) AttachmentInt64(key string) int64 {
 	if m == nil {
 		return 0
@@ -218,10 +203,9 @@ func (m *MessageEvent) attachmentInto(dst any, keys ...string) bool {
 	if m == nil || len(m.Attachment) == 0 {
 		return false
 	}
-	var raw any
-	if len(keys) == 0 {
-		raw = m.Attachment
-	} else {
+	raw := any(m.Attachment)
+	if len(keys) > 0 {
+		raw = nil
 		for _, key := range keys {
 			if v, ok := m.Attachment[key]; ok && v != nil {
 				raw = v
@@ -239,76 +223,48 @@ func (m *MessageEvent) attachmentInto(dst any, keys ...string) bool {
 	return json.Unmarshal(b, dst) == nil
 }
 
-func (m *MessageEvent) Photo() *PhotoAttachment {
-	var out PhotoAttachment
-	if !m.attachmentInto(&out, "photo", "attachment") {
+func attachmentOf[T any](m *MessageEvent, keys ...string) *T {
+	var out T
+	if !m.attachmentInto(&out, keys...) {
 		return nil
 	}
 	return &out
+}
+
+func (m *MessageEvent) Photo() *PhotoAttachment {
+	return attachmentOf[PhotoAttachment](m, "photo", "attachment")
 }
 
 func (m *MessageEvent) MultiPhoto() *MultiPhotoAttachment {
-	var out MultiPhotoAttachment
-	if !m.attachmentInto(&out, "multiPhoto", "multi_photo", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[MultiPhotoAttachment](m, "multiPhoto", "multi_photo", "attachment")
 }
 
 func (m *MessageEvent) Video() *VideoAttachment {
-	var out VideoAttachment
-	if !m.attachmentInto(&out, "video", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[VideoAttachment](m, "video", "attachment")
 }
 
 func (m *MessageEvent) File() *FileAttachment {
-	var out FileAttachment
-	if !m.attachmentInto(&out, "file", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[FileAttachment](m, "file", "attachment")
 }
 
 func (m *MessageEvent) Audio() *AudioAttachment {
-	var out AudioAttachment
-	if !m.attachmentInto(&out, "audio", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[AudioAttachment](m, "audio", "attachment")
 }
 
 func (m *MessageEvent) Emoticon() *EmoticonAttachment {
-	var out EmoticonAttachment
-	if !m.attachmentInto(&out, "emoticon", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[EmoticonAttachment](m, "emoticon", "attachment")
 }
 
 func (m *MessageEvent) Map() *MapAttachment {
-	var out MapAttachment
-	if !m.attachmentInto(&out, "map", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[MapAttachment](m, "map", "attachment")
 }
 
 func (m *MessageEvent) Profile() *ProfileAttachment {
-	var out ProfileAttachment
-	if !m.attachmentInto(&out, "profile", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[ProfileAttachment](m, "profile", "attachment")
 }
 
 func (m *MessageEvent) Reply() *ReplyAttachment {
-	var out ReplyAttachment
-	if !m.attachmentInto(&out, "reply", "attachment") {
-		return nil
-	}
-	return &out
+	return attachmentOf[ReplyAttachment](m, "reply", "attachment")
 }
 
 func (m *MessageEvent) Mentions() []MentionAttachment {
@@ -325,8 +281,7 @@ type FeedEvent struct {
 	Channel *Channel
 	Author  *User
 
-	Type string
-
+	Type    string
 	Payload any
 	Raw     *arisav1.FeedEvent
 }
@@ -335,8 +290,6 @@ type Event struct {
 	Message *MessageEvent
 	Feed    *FeedEvent
 }
-
-// Attachment structs below mirror DBManager's attachment .d.ts definitions.
 
 type PhotoAttachment struct {
 	CS              string `json:"cs"`

@@ -12,7 +12,6 @@ func userFromProto(m *arisav1.Member) *User {
 	if m == nil {
 		return nil
 	}
-
 	u := &User{
 		ID:              m.GetId(),
 		Name:            m.GetNickname(),
@@ -21,7 +20,7 @@ func userFromProto(m *arisav1.Member) *User {
 	}
 	if oc := m.GetOpenChannel(); oc != nil {
 		u.ProfileType = oc.GetProfileType()
-		u.Type = linkMemberTypeString(oc.GetLinkMemberType())
+		u.Type = linkMemberType(oc.GetLinkMemberType())
 		u.LinkID = oc.GetProfileLinkId()
 	}
 	return u
@@ -47,7 +46,7 @@ func usersFromFeedUsers(fs []*arisav1.FeedUser) []*User {
 	return out
 }
 
-func linkMemberTypeString(t arisav1.LinkMemberType) string {
+func linkMemberType(t arisav1.LinkMemberType) string {
 	switch t {
 	case arisav1.LinkMemberType_LINK_MEMBER_TYPE_HOST:
 		return "host"
@@ -78,7 +77,6 @@ func messageFromProto(m *arisav1.MessageEvent) *MessageEvent {
 	if m == nil {
 		return nil
 	}
-
 	me := &MessageEvent{
 		ID:            m.GetMessageId(),
 		ThreadID:      m.GetThreadId(),
@@ -99,7 +97,6 @@ func messageFromProto(m *arisav1.MessageEvent) *MessageEvent {
 	if raw := strings.TrimSpace(me.AttachmentRaw); raw != "" && raw != "null" {
 		dec := json.NewDecoder(strings.NewReader(raw))
 		dec.UseNumber()
-
 		var att map[string]any
 		if err := dec.Decode(&att); err == nil {
 			me.Attachment = att
@@ -129,106 +126,74 @@ func feedFromProto(f *arisav1.FeedEvent) *FeedEvent {
 	if f == nil {
 		return nil
 	}
-
-	payload := f.GetFeed()
+	kind, payload := feedPayload(f.GetFeed())
 	return &FeedEvent{
 		Channel: channelFromProto(f.GetChannel()),
 		Author:  userFromProto(f.GetAuthor()),
-		Type:    feedTypeName(payload),
-		Payload: feedPayloadValue(payload),
+		Type:    kind,
+		Payload: payload,
 		Raw:     f,
 	}
 }
 
-func feedTypeName(f *arisav1.FeedPayload) string {
-	switch f.GetValue().(type) {
-	case *arisav1.FeedPayload_UserJoined:
-		return "user_joined"
-	case *arisav1.FeedPayload_UserLeft:
-		return "user_left"
-	case *arisav1.FeedPayload_UserKicked:
-		return "user_kicked"
-	case *arisav1.FeedPayload_MessageDeleted:
-		return "message_deleted"
-	case *arisav1.FeedPayload_MessageChanged:
-		return "message_changed"
-	case *arisav1.FeedPayload_MessageHidden:
-		return "message_hidden"
-	case *arisav1.FeedPayload_HostChanged:
-		return "host_changed"
-	case *arisav1.FeedPayload_ModeratorAdded:
-		return "moderator_added"
-	case *arisav1.FeedPayload_ModeratorRemoved:
-		return "moderator_removed"
-	case *arisav1.FeedPayload_ManagerSpeakerMode:
-		return "manager_speaker_mode"
-	case *arisav1.FeedPayload_OpenLinkDeleted:
-		return "open_link_deleted"
-	case *arisav1.FeedPayload_Unknown:
-		return "unknown"
-	default:
-		return "unknown"
-	}
-}
-
-func feedPayloadValue(f *arisav1.FeedPayload) any {
+func feedPayload(f *arisav1.FeedPayload) (string, any) {
 	switch v := f.GetValue().(type) {
 	case *arisav1.FeedPayload_UserJoined:
-		return v.UserJoined
+		return "user_joined", v.UserJoined
 	case *arisav1.FeedPayload_UserLeft:
-		return v.UserLeft
+		return "user_left", v.UserLeft
 	case *arisav1.FeedPayload_UserKicked:
-		return v.UserKicked
+		return "user_kicked", v.UserKicked
 	case *arisav1.FeedPayload_MessageDeleted:
-		return v.MessageDeleted
+		return "message_deleted", v.MessageDeleted
 	case *arisav1.FeedPayload_MessageChanged:
-		return v.MessageChanged
+		return "message_changed", v.MessageChanged
 	case *arisav1.FeedPayload_MessageHidden:
-		return v.MessageHidden
+		return "message_hidden", v.MessageHidden
 	case *arisav1.FeedPayload_HostChanged:
-		return v.HostChanged
+		return "host_changed", v.HostChanged
 	case *arisav1.FeedPayload_ModeratorAdded:
-		return v.ModeratorAdded
+		return "moderator_added", v.ModeratorAdded
 	case *arisav1.FeedPayload_ModeratorRemoved:
-		return v.ModeratorRemoved
+		return "moderator_removed", v.ModeratorRemoved
 	case *arisav1.FeedPayload_ManagerSpeakerMode:
-		return v.ManagerSpeakerMode
+		return "manager_speaker_mode", v.ManagerSpeakerMode
 	case *arisav1.FeedPayload_OpenLinkDeleted:
-		return v.OpenLinkDeleted
+		return "open_link_deleted", v.OpenLinkDeleted
 	case *arisav1.FeedPayload_Unknown:
-		return v.Unknown
+		return "unknown", v.Unknown
 	default:
-		return nil
+		return "unknown", nil
 	}
 }
 
 func toInt64(v any) int64 {
 	switch n := v.(type) {
-	case nil:
-		return 0
 	case int64:
 		return n
 	case int:
 		return int64(n)
+	case int32:
+		return int64(n)
+	case uint64:
+		return int64(n)
 	case float64:
 		return int64(n)
 	case json.Number:
-		i, err := n.Int64()
-		if err != nil {
-			f, ferr := n.Float64()
-			if ferr != nil {
-				return 0
-			}
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
 			return int64(f)
 		}
-		return i
 	case string:
-		i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64)
-		if err != nil {
+		s := strings.TrimSpace(n)
+		if s == "" || s == "null" || s == "<nil>" {
 			return 0
 		}
-		return i
-	default:
-		return 0
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i
+		}
 	}
+	return 0
 }

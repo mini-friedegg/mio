@@ -18,15 +18,11 @@ var mediaHTTPClient = &http.Client{Timeout: 30 * time.Second}
 type MediaOption func(*MediaFile)
 
 func WithMediaName(name string) MediaOption {
-	return func(m *MediaFile) {
-		m.Name = name
-	}
+	return func(m *MediaFile) { m.Name = name }
 }
 
 func WithMediaMIME(mimeType string) MediaOption {
-	return func(m *MediaFile) {
-		m.MIME = mimeType
-	}
+	return func(m *MediaFile) { m.MIME = mimeType }
 }
 
 func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
@@ -40,14 +36,11 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return MediaFile{}, fmt.Errorf("download media: HTTP %d %s", resp.StatusCode, resp.Status)
 		}
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
+		if mf.Data, err = io.ReadAll(resp.Body); err != nil {
 			return MediaFile{}, fmt.Errorf("read media response: %w", err)
 		}
-		mf.Data = data
 		if u, err := url.Parse(source); err == nil {
-			base := path.Base(u.Path)
-			if base != "" && base != "/" && base != "." {
+			if base := path.Base(u.Path); base != "" && base != "/" && base != "." {
 				mf.Name = base
 			}
 		}
@@ -70,23 +63,7 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 			opt(&mf)
 		}
 	}
-
-	if mf.MIME == "" && mf.Name != "" {
-		if detected := mime.TypeByExtension(filepath.Ext(mf.Name)); detected != "" {
-			if mt, _, err := mime.ParseMediaType(detected); err == nil {
-				mf.MIME = mt
-			} else {
-				mf.MIME = detected
-			}
-		}
-	}
-	if mf.MIME == "" {
-		if detected := http.DetectContentType(mf.Data); detected != "" {
-			mf.MIME = detected
-		} else {
-			mf.MIME = "application/octet-stream"
-		}
-	}
+	mf.detectType()
 	return mf, nil
 }
 
@@ -97,21 +74,24 @@ func PrepareMediaBytes(data []byte, opts ...MediaOption) MediaFile {
 			opt(&mf)
 		}
 	}
+	mf.detectType()
+	return mf
+}
+
+func (mf *MediaFile) detectType() {
 	if mf.MIME == "" && mf.Name != "" {
-		if detected := mime.TypeByExtension(filepath.Ext(mf.Name)); detected != "" {
-			if mt, _, err := mime.ParseMediaType(detected); err == nil {
-				mf.MIME = mt
-			} else {
-				mf.MIME = detected
+		if t := mime.TypeByExtension(filepath.Ext(mf.Name)); t != "" {
+			if mediaType, _, err := mime.ParseMediaType(t); err == nil {
+				t = mediaType
 			}
+			mf.MIME = t
 		}
 	}
 	if mf.MIME == "" {
-		if len(data) > 0 {
-			mf.MIME = http.DetectContentType(data)
+		if len(mf.Data) > 0 {
+			mf.MIME = http.DetectContentType(mf.Data)
 		} else {
 			mf.MIME = "application/octet-stream"
 		}
 	}
-	return mf
 }

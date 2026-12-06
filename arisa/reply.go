@@ -7,28 +7,12 @@ import (
 	"time"
 )
 
-// replyLookupTimeout bounds a reply whose destination has to be looked up,
-// for callers such as Bot.ReplyToID that have no context of their own.
 const replyLookupTimeout = 15 * time.Second
 
-// replyToDefault implements the overloaded Reply argument forms shared by
-// ChatContext.Reply and Channel.Reply. channelID and threadID are the
-// destination used when the call does not name one.
-//
-//	Reply("안녕")                     -> this chat
-//	Reply("안녕", threadID)           -> this chat, as a thread reply
-//	Reply(chatID, "안녕")             -> chatID
-//	Reply("방이름", "안녕")            -> room named 방이름
-//	Reply(chatID, "안녕", threadID)   -> chatID, as a thread reply
-//	Reply("방이름", "안녕", threadID)  -> room named 방이름, as a thread reply
-//
-// A string first argument followed by an integer is always the legacy
-// (message, threadID) form, so existing calls keep their meaning.
 func replyToDefault(ctx context.Context, c *Client, b *Bot, channelID, threadID int64, first any, rest ...any) error {
 	if c == nil {
-		return fmt.Errorf("arisa: client is not initialized")
+		return errNoClient
 	}
-
 	switch len(rest) {
 	case 0:
 		return replyToChannel(ctx, c, channelID, first, threadID)
@@ -38,27 +22,30 @@ func replyToDefault(ctx context.Context, c *Client, b *Bot, channelID, threadID 
 				return replyToChannel(ctx, c, channelID, first, tid)
 			}
 		}
-		if _, ok := replyInt64(first); ok {
-			return replyToTarget(ctx, c, b, first, rest[0], 0)
+		if !isReplyTarget(first) {
+			return fmt.Errorf("arisa: unsupported reply target type %T", first)
 		}
-		if _, ok := first.(string); ok {
-			return replyToTarget(ctx, c, b, first, rest[0], 0)
-		}
-		return fmt.Errorf("arisa: unsupported reply target type %T", first)
+		return replyToTarget(ctx, c, b, first, rest[0], 0)
 	case 2:
 		tid, ok := replyInt64(rest[1])
 		if !ok {
 			return fmt.Errorf("arisa: reply thread id must be an integer, got %T", rest[1])
 		}
-		if _, ok := first.(string); !ok {
-			if _, ok := replyInt64(first); !ok {
-				return fmt.Errorf("arisa: unsupported reply target type %T", first)
-			}
+		if !isReplyTarget(first) {
+			return fmt.Errorf("arisa: unsupported reply target type %T", first)
 		}
 		return replyToTarget(ctx, c, b, first, rest[0], tid)
 	default:
 		return fmt.Errorf("arisa: reply accepts at most 3 arguments, got %d", len(rest)+1)
 	}
+}
+
+func isReplyTarget(v any) bool {
+	if _, ok := v.(string); ok {
+		return true
+	}
+	_, ok := replyInt64(v)
+	return ok
 }
 
 func replyToChannel(ctx context.Context, c *Client, channelID int64, message any, threadID int64) error {
@@ -77,7 +64,7 @@ func replyToChannel(ctx context.Context, c *Client, channelID int64, message any
 
 func replyToTarget(ctx context.Context, c *Client, b *Bot, target any, message any, threadID int64) error {
 	if c == nil {
-		return fmt.Errorf("arisa: client is not initialized")
+		return errNoClient
 	}
 	text, err := replyMessageText(message)
 	if err != nil {
@@ -93,7 +80,6 @@ func replyToTarget(ctx context.Context, c *Client, b *Bot, target any, message a
 	return c.Reply(ctx, ch.ID, text, threadID)
 }
 
-// replyMessageText turns a message value into the text a chat message carries.
 func replyMessageText(message any) (string, error) {
 	switch m := message.(type) {
 	case string:
@@ -109,7 +95,6 @@ func replyMessageText(message any) (string, error) {
 	}
 }
 
-// replyInt64 reads an integer argument such as a chat id or a thread id.
 func replyInt64(v any) (int64, bool) {
 	switch n := v.(type) {
 	case int:

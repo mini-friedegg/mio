@@ -3,6 +3,7 @@ package arisa
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -64,7 +65,6 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 	if addr == "" {
 		addr = DefaultAddr
 	}
-
 	cfg := clientConfig{
 		dialOptions:   []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
 		callTimeout:   DefaultCallTimeout,
@@ -79,7 +79,6 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("arisa: dial %s: %w", addr, err)
 	}
-
 	return &Client{addr: addr, conn: conn, rpc: arisav1.NewArisaClient(conn), cfg: cfg}, nil
 }
 
@@ -103,7 +102,6 @@ func (c *Client) callCtx(ctx context.Context, d time.Duration) (context.Context,
 func (c *Client) HealthCheck(ctx context.Context) error {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	if _, err := c.rpc.HealthCheck(ctx, &emptypb.Empty{}); err != nil {
 		return fmt.Errorf("arisa: health check: %w", err)
 	}
@@ -119,7 +117,6 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	if _, err := c.rpc.Reply(ctx, req); err != nil {
 		return fmt.Errorf("arisa: reply to %d: %w", channelID, err)
 	}
@@ -129,7 +126,6 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	if _, err := c.rpc.MarkRead(ctx, &arisav1.MarkReadRequest{ChannelId: channelID}); err != nil {
 		return fmt.Errorf("arisa: mark read %d: %w", channelID, err)
 	}
@@ -139,11 +135,21 @@ func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
 func (c *Client) EnterChannel(ctx context.Context, channelID int64) error {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	if _, err := c.rpc.EnterChannel(ctx, &arisav1.EnterChannelRequest{ChannelId: channelID}); err != nil {
 		return fmt.Errorf("arisa: enter channel %d: %w", channelID, err)
 	}
 	return nil
+}
+
+func sendMediaFiles(ctx context.Context, c *Client, channelID int64, files []MediaFile, mode ...MediaMode) error {
+	var total int
+	for _, f := range files {
+		total += len(f.Data)
+	}
+	if total > 1<<20 {
+		return c.SendMediaByChunk(ctx, channelID, files, mode...)
+	}
+	return c.SendMedia(ctx, channelID, files, mode...)
 }
 
 func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFile, mode ...MediaMode) error {
@@ -153,7 +159,6 @@ func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFi
 
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	req := &arisav1.SendMediaRequest{
 		ChannelId: channelID,
 		Mode:      resolveMode(mode),
@@ -172,7 +177,6 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 
 	ctx, cancel := c.callCtx(ctx, c.cfg.uploadTimeout)
 	defer cancel()
-
 	stream, err := c.rpc.SendMediaByChunk(ctx)
 	if err != nil {
 		return fmt.Errorf("arisa: send media stream: %w", err)
@@ -204,7 +208,6 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 		}); err != nil {
 			return fmt.Errorf("arisa: send file metadata %q: %w", f.Name, err)
 		}
-
 		for off := 0; off < len(f.Data); off += c.cfg.chunkSize {
 			end := min(off+c.cfg.chunkSize, len(f.Data))
 			if err := stream.Send(&arisav1.SendMediaByChunkRequest{
@@ -227,7 +230,6 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 func (c *Client) GetUser(ctx context.Context, channelID, userID int64) (*User, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetUser(ctx, &arisav1.GetUserRequest{ChannelId: channelID, UserId: userID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get user %d: %w", userID, err)
@@ -238,12 +240,10 @@ func (c *Client) GetUser(ctx context.Context, channelID, userID int64) (*User, e
 func (c *Client) GetUsers(ctx context.Context, channelID int64, userIDs []int64) ([]*User, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetUsers(ctx, &arisav1.GetUsersRequest{ChannelId: channelID, UserIds: userIDs})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get users: %w", err)
 	}
-
 	users := make([]*User, 0, len(res.GetMembers()))
 	for _, m := range res.GetMembers() {
 		users = append(users, userFromProto(m))
@@ -254,7 +254,6 @@ func (c *Client) GetUsers(ctx context.Context, channelID int64, userIDs []int64)
 func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetChannel(ctx, &arisav1.GetChannelRequest{ChannelId: channelID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get channel %d: %w", channelID, err)
@@ -265,7 +264,6 @@ func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, err
 func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*MessageEvent, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetMessage(ctx, &arisav1.GetMessageRequest{ChannelId: channelID, MessageId: messageID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get message %d: %w", messageID, err)
@@ -276,12 +274,10 @@ func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*M
 func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []int64) ([]*MessageEvent, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetMessages(ctx, &arisav1.GetMessagesRequest{ChannelId: channelID, MessageIds: messageIDs})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get messages: %w", err)
 	}
-
 	out := make([]*MessageEvent, 0, len(res.GetEvents()))
 	for _, ev := range res.GetEvents() {
 		if m := messageFromProto(ev.GetMessage()); m != nil {
@@ -294,7 +290,6 @@ func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []
 func (c *Client) GetChannelMembers(ctx context.Context, channelID int64) (*ChannelMembers, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetChannelMembers(ctx, &arisav1.GetChannelMembersRequest{ChannelId: channelID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get channel members %d: %w", channelID, err)
@@ -312,12 +307,9 @@ func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map
 		paramsJSON = string(b)
 	}
 
-	req := &arisav1.RawQueryRequest{Sql: sql, ParamsJson: paramsJSON}
-
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
-	res, err := c.rpc.RawQuery(ctx, req)
+	res, err := c.rpc.RawQuery(ctx, &arisav1.RawQueryRequest{Sql: sql, ParamsJson: paramsJSON})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: raw query: %w", err)
 	}
@@ -326,7 +318,6 @@ func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map
 	for i, raw := range res.GetRowsJson() {
 		dec := json.NewDecoder(strings.NewReader(raw))
 		dec.UseNumber()
-
 		var row map[string]any
 		if err := dec.Decode(&row); err != nil {
 			return nil, fmt.Errorf("arisa: decode row %d: %w", i, err)
@@ -345,7 +336,6 @@ func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, use
 
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.Decrypt(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("arisa: decrypt: %w", err)
@@ -356,7 +346,6 @@ func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, use
 func (c *Client) GetCredential(ctx context.Context) (*Credential, error) {
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-
 	res, err := c.rpc.GetCredential(ctx, &emptypb.Empty{})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get credential: %w", err)
@@ -379,13 +368,12 @@ func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) 
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("arisa: bot user_id not found in chat_logs")
 	}
-	botID := anyToInt64(rows[0]["user_id"])
+	botID := toInt64(rows[0]["user_id"])
 	if botID == 0 {
 		return nil, fmt.Errorf("arisa: invalid bot user_id")
 	}
 	if len(channelID) > 0 && channelID[0] != 0 {
-		u, err := c.GetUser(ctx, channelID[0], botID)
-		if err == nil && u != nil {
+		if u, err := c.GetUser(ctx, channelID[0], botID); err == nil && u != nil {
 			return u, nil
 		}
 	}
@@ -397,17 +385,13 @@ func (c *Client) GetAot(ctx context.Context) (*Aot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Aot{
-		DeviceUUID:  cred.DeviceUUID,
-		AccessToken: cred.AccessToken,
-	}, nil
+	return &Aot{DeviceUUID: cred.DeviceUUID, AccessToken: cred.AccessToken}, nil
 }
 
 func (c *Client) SubscribeEvents(ctx context.Context) (*EventStream, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	stream, err := c.rpc.SubscribeEvents(ctx, &arisav1.SubscribeEventsRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: subscribe events: %w", err)
@@ -428,3 +412,11 @@ func (s *EventStream) Recv() (*Event, error) {
 }
 
 func (s *EventStream) Close() error { return s.stream.CloseSend() }
+
+var (
+	errNoClient         = errors.New("arisa: client is not initialized")
+	errNilChannel       = errors.New("arisa: channel is nil")
+	errChannelNoClient  = errors.New("arisa: channel is not bound to a client")
+	errInvalidChannelID = errors.New("arisa: invalid channel id 0")
+	errEmptyTarget      = errors.New("arisa: channel target is empty")
+)
