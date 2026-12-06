@@ -97,7 +97,7 @@ func messageFromProto(m *arisav1.MessageEvent) *MessageEvent {
 	if raw := strings.TrimSpace(me.AttachmentRaw); raw != "" && raw != "null" {
 		dec := json.NewDecoder(strings.NewReader(raw))
 		dec.UseNumber()
-		var att map[string]any
+		var att Attachment
 		if err := dec.Decode(&att); err == nil {
 			me.Attachment = att
 		}

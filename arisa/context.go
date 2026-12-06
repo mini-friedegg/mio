@@ -30,7 +30,7 @@ type ChatContext struct {
 	Param   string
 	Args    []string
 
-	Attachment map[string]any
+	Attachment Attachment
 
 	Raw *MessageEvent
 }

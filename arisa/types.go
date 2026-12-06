@@ -140,6 +140,52 @@ type Revision struct {
 	Message  string
 }
 
+type Attachment map[string]any
+
+func (a Attachment) ToJSON(indent ...any) string {
+	step := "  "
+	if len(indent) > 0 {
+		switch v := indent[0].(type) {
+		case bool:
+			if !v {
+				step = ""
+			}
+		case int:
+			step = attachmentIndent(v)
+		case int32:
+			step = attachmentIndent(int(v))
+		case int64:
+			step = attachmentIndent(int(v))
+		case float64:
+			step = attachmentIndent(int(v))
+		case string:
+			step = v
+		case nil:
+			step = ""
+		}
+	}
+	if len(a) == 0 {
+		return "{}"
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if step != "" {
+		enc.SetIndent("", step)
+	}
+	if err := enc.Encode(map[string]any(a)); err != nil {
+		return "{}"
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func attachmentIndent(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat(" ", n)
+}
+
 type MessageEvent struct {
 	ID       int64
 	ThreadID int64
@@ -149,7 +195,7 @@ type MessageEvent struct {
 	Author   *User
 	Text     string
 
-	Attachment    map[string]any
+	Attachment    Attachment
 	AttachmentRaw string
 	Revisions     []Revision
 
