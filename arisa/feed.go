@@ -2,6 +2,7 @@ package arisa
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ type JoinContext struct {
 }
 
 // LeaveContext describes a user leaving a channel (KakaoTalk feedType 2).
-// IsKicked reports a team-chat kick, which KakaoTalk delivers as a leave feed.
+// IsKicked reports a group-chat kick, which KakaoTalk delivers as a leave feed.
 type LeaveContext struct {
 	Channel   *Channel
 	LeaveUser *User
@@ -52,7 +53,7 @@ type LeaveContext struct {
 	kicked bool
 }
 
-// IsKicked reports whether the leave was a team-chat kick.
+// IsKicked reports whether the leave was a group-chat kick.
 func (l *LeaveContext) IsKicked() bool {
 	return l != nil && l.kicked
 }
@@ -336,6 +337,7 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 			Sender:    feed.Author,
 			Raw:       feed,
 		}
+		l.kicked = resolveLeaveKicked(ctx, b, l)
 		for _, h := range b.leaveHandlers {
 			if err := h(l); err != nil {
 				b.logf("[go-arisa] leave handler error: %v", err)
@@ -374,6 +376,112 @@ func bindFeedChannel(c *Client, b *Bot, ch *Channel) *Channel {
 		}
 	}
 	return &cp
+}
+
+// resolveLeaveKicked reports whether a user_left feed was a group-chat kick.
+//
+// KakaoTalk stores a MultiChat kick in chat_logs as a feedType 2 payload with
+// "kicked": true, but the Arisa FeedEvent proto (FeedUserLeft) carries only the
+// left member, so the flag never arrives on its own. Read the leave payload back
+// from chat_logs and match it to the member that left. A feed can reach the
+// client just before its chat_logs row is visible, so one short retry follows a
+// miss.
+func resolveLeaveKicked(ctx context.Context, b *Bot, l *LeaveContext) bool {
+	if b == nil || b.client == nil || l == nil || l.Channel == nil || l.LeaveUser == nil {
+		return false
+	}
+	channelID, userID := l.Channel.ID, l.LeaveUser.ID
+	if channelID == 0 || userID == 0 {
+		return false
+	}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(120 * time.Millisecond):
+			}
+		}
+		kicked, found, err := lookupLeaveKicked(ctx, b.client, channelID, userID)
+		if err != nil {
+			b.logf("[go-arisa] leave feed: read chat_logs: %v", err)
+			return false
+		}
+		if found {
+			return kicked
+		}
+	}
+	return false
+}
+
+// lookupLeaveKicked reads the newest leave payloads of a channel and reports
+// whether the one for userID carries the kick flag. found is false when no
+// matching leave payload was visible yet.
+func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) (kicked bool, found bool, err error) {
+	rows, err := c.RawQuery(ctx,
+		"SELECT message, v FROM chat_logs WHERE chat_id = ? AND type = 0 AND v LIKE '%DELMEM%' ORDER BY _id DESC LIMIT 6",
+		channelID)
+	if err != nil {
+		return false, false, err
+	}
+	for _, row := range rows {
+		ciphertext, _ := row["message"].(string)
+		if ciphertext == "" {
+			continue
+		}
+		authorID := anyToInt64(row["user_id"])
+		if authorID == 0 {
+			authorID = userID
+		}
+		plain, err := decryptChatLog(ctx, c, ciphertext, row["v"], authorID)
+		if err != nil {
+			return false, false, err
+		}
+		kicked, found = leaveKickFromPayload(plain, userID)
+		if found {
+			return kicked, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+// leaveKickFromPayload reports whether a chat_logs leave payload belongs to
+// userID and, if it does, whether it is marked as a kick. A kick payload carries
+// "kicked": true next to the leaving member (MultiChat); voluntary leaves omit
+// the flag.
+func leaveKickFromPayload(plain string, userID int64) (kicked bool, found bool) {
+	var payload struct {
+		FeedType int  `json:"feedType"`
+		Kicked   bool `json:"kicked"`
+		Member   struct {
+			UserID int64 `json:"userId"`
+		} `json:"member"`
+	}
+	if err := json.Unmarshal([]byte(plain), &payload); err != nil {
+		return false, false
+	}
+	if payload.FeedType != 2 || payload.Member.UserID != userID {
+		return false, false
+	}
+	return payload.Kicked, true
+}
+
+// decryptChatLog decrypts a chat_logs message with the enc value its metadata
+// column (v) carries. KakaoTalk encrypts each log for its author, so the row's
+// user_id must be passed along or the server returns the ciphertext unchanged.
+func decryptChatLog(ctx context.Context, c *Client, ciphertext string, meta any, userID int64) (string, error) {
+	var enc uint32
+	if s, ok := meta.(string); ok && s != "" {
+		var m struct {
+			Enc uint32 `json:"enc"`
+		}
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			return "", fmt.Errorf("arisa: decode chat_logs metadata: %w", err)
+		}
+		enc = m.Enc
+	}
+	return c.Decrypt(ctx, ciphertext, enc, userID)
 }
 
 func newDeleteContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *DeleteContext {
