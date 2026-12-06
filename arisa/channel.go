@@ -35,11 +35,27 @@ func (ch *Channel) Reply(message string, threadID ...int64) error {
 	return ch.Send(message, threadID...)
 }
 
+// ReplyTo sends message to another channel identified by target, which may be
+// a room name (string) or a chat id (int64, int, int32, uint64).
+func (ch *Channel) ReplyTo(target any, message any) error {
+	if ch == nil {
+		return fmt.Errorf("arisa: channel is nil")
+	}
+	return replyTo(ch.client, ch.bot, target, message)
+}
+
 func (ch *Channel) GetChannel(target any) *Channel {
 	if ch == nil {
 		return &Channel{lookupErr: fmt.Errorf("arisa: channel is nil")}
 	}
 	return resolveChannel(ch.client, ch.bot, target)
+}
+
+func (ch *Channel) GetChannels(target any) []*Channel {
+	if ch == nil {
+		return []*Channel{{lookupErr: fmt.Errorf("arisa: channel is nil")}}
+	}
+	return resolveChannels(ch.client, ch.bot, target)
 }
 
 func (ch *Channel) Send(message string, threadID ...int64) error {

@@ -125,6 +125,13 @@ type Bot struct {
 	chatHandlers []Handler
 	feedHandlers []FeedHandler
 
+	deleteHandlers  []DeleteHandler
+	joinHandlers    []JoinHandler
+	leaveHandlers   []LeaveHandler
+	kickHandlers    []KickHandler
+	inviteHandlers  []InviteHandler
+	revisedHandlers []RevisedHandler
+
 	mu        sync.Mutex
 	cooldowns map[string]time.Time
 	seen      map[int64]struct{}
@@ -170,6 +177,45 @@ func (b *Bot) GetChannel(target any) *Channel {
 	return resolveChannel(b.client, b, target)
 }
 
+// GetChannel returns every channel that matches target. A numeric target
+// resolves to that single channel; a string target matches all chat rooms
+// whose open-link name, room meta title, or DirectChat friend name equals it.
+// It returns nil when nothing matches.
+func (b *Bot) GetChannels(target any) []*Channel {
+	return resolveChannels(b.client, b, target)
+}
+
+// Reply sends message to the channel identified by target, which may be a room
+// name (string) or a chat id (int64, int, int32, uint64). It is the target-first
+// counterpart of Channel.Reply, so existing chat.Reply("hello") calls keep
+// working unchanged.
+func (b *Bot) Reply(target any, message any) error {
+	return replyTo(b.client, b, target, message)
+}
+
+func replyTo(c *Client, b *Bot, target any, message any) error {
+	ch := resolveChannel(c, b, target)
+	if err := ch.Err(); err != nil {
+		return err
+	}
+	return sendMessageAny(ch, message)
+}
+
+func sendMessageAny(ch *Channel, message any) error {
+	switch m := message.(type) {
+	case string:
+		return ch.Send(m)
+	case []byte:
+		return ch.Send(string(m))
+	case fmt.Stringer:
+		return ch.Send(m.String())
+	case nil:
+		return fmt.Errorf("arisa: message is nil")
+	default:
+		return ch.Send(fmt.Sprint(m))
+	}
+}
+
 func resolveChannel(c *Client, b *Bot, target any) *Channel {
 	if c == nil {
 		return &Channel{bot: b, lookupErr: fmt.Errorf("arisa: client is not initialized")}
@@ -213,7 +259,80 @@ func resolveChannel(c *Client, b *Bot, target any) *Channel {
 	return &Channel{client: c, bot: b, ID: id}
 }
 
+func resolveChannels(c *Client, b *Bot, target any) []*Channel {
+	if c == nil {
+		return []*Channel{{bot: b, lookupErr: fmt.Errorf("arisa: client is not initialized")}}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var id int64
+	switch v := target.(type) {
+	case int64:
+		id = v
+	case int:
+		id = int64(v)
+	case int32:
+		id = int64(v)
+	case uint64:
+		id = int64(v)
+	case string:
+		name := strings.TrimSpace(v)
+		if name == "" {
+			return []*Channel{{client: c, bot: b, lookupErr: fmt.Errorf("arisa: channel target is empty")}}
+		}
+		ids, err := findChannelIDsByName(ctx, c, name)
+		if err != nil {
+			return []*Channel{{client: c, bot: b, lookupErr: err}}
+		}
+		return channelsByIDs(ctx, c, b, ids)
+	default:
+		return []*Channel{{client: c, bot: b, lookupErr: fmt.Errorf("arisa: unsupported channel target type %T", target)}}
+	}
+
+	if id == 0 {
+		return []*Channel{{client: c, bot: b, lookupErr: fmt.Errorf("arisa: invalid channel id 0")}}
+	}
+	return channelsByIDs(ctx, c, b, []int64{id})
+}
+
+func channelsByIDs(ctx context.Context, c *Client, b *Bot, ids []int64) []*Channel {
+	out := make([]*Channel, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		info, err := c.GetChannel(ctx, id)
+		if err == nil && info != nil {
+			info.client = c
+			info.bot = b
+			out = append(out, info)
+			continue
+		}
+		out = append(out, &Channel{client: c, bot: b, ID: id})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, error) {
+	ids, err := findChannelIDsByName(ctx, c, name)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, fmt.Errorf("arisa: channel not found: %s", name)
+	}
+	return ids[0], nil
+}
+
+// findChannelIDsByName returns every chat_rooms id matching name, deduplicated
+// and in chat_rooms order. Matching follows findChannelIDByName: open-link name,
+// meta item with type 3, or DirectChat friend name. It returns nil when nothing
+// matches.
+func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64, error) {
 	openNames := map[int64]string{}
 	if rows, err := c.RawQuery(ctx, "SELECT id, name FROM db2.open_link"); err == nil {
 		for _, row := range rows {
@@ -236,8 +355,22 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 
 	rooms, err := c.RawQuery(ctx, "SELECT id, type, meta, link_id, active_member_ids FROM chat_rooms")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+
+	var ids []int64
+	seen := make(map[int64]struct{}, len(rooms))
+	add := func(id int64) {
+		if id == 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+
 	for _, row := range rooms {
 		id := rowInt64(row, "id")
 		if id == 0 {
@@ -246,7 +379,8 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 		linkID := rowInt64(row, "link_id")
 		if linkID != 0 {
 			if n, ok := openNames[linkID]; ok && n == name {
-				return id, nil
+				add(id)
+				continue
 			}
 		}
 		if metaStr := rowString(row, "meta"); metaStr != "" {
@@ -255,10 +389,16 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 				Content string `json:"content"`
 			}
 			if json.Unmarshal([]byte(metaStr), &items) == nil {
+				matched := false
 				for _, item := range items {
 					if item.Type == 3 && strings.TrimSpace(item.Content) == name {
-						return id, nil
+						add(id)
+						matched = true
+						break
 					}
+				}
+				if matched {
+					continue
 				}
 			}
 		}
@@ -267,13 +407,14 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 			if json.Unmarshal([]byte(rowString(row, "active_member_ids")), &memberIDs) == nil {
 				for _, mid := range memberIDs {
 					if n, ok := friendNames[mid]; ok && n == name {
-						return id, nil
+						add(id)
+						break
 					}
 				}
 			}
 		}
 	}
-	return 0, fmt.Errorf("arisa: channel not found: %s", name)
+	return ids, nil
 }
 
 func rowInt64(row map[string]any, key string) int64 {
@@ -364,6 +505,18 @@ func (b *Bot) On(event string, handler any) *Bot {
 		default:
 			panic(fmt.Sprintf("arisa: Bot.On(%q) unsupported handler type %T", event, handler))
 		}
+	case "delete", "deleted":
+		return b.OnDelete(handler)
+	case "join", "joined":
+		return b.OnJoin(handler)
+	case "leave", "left":
+		return b.OnLeave(handler)
+	case "kick", "kicked":
+		return b.OnKick(handler)
+	case "invite", "invited", "group_invite":
+		return b.OnInvite(handler)
+	case "revised", "revise", "edited", "changed", "message_changed":
+		return b.OnRevised(handler)
 	default:
 		panic(fmt.Sprintf("arisa: Bot.On unknown event %q", event))
 	}
@@ -468,14 +621,7 @@ func (b *Bot) consume(ctx context.Context) error {
 			msg := ev.Message
 			go b.dispatchMessage(ctx, msg)
 		case ev.Feed != nil:
-			feed := ev.Feed
-			go func() {
-				for _, h := range b.feedHandlers {
-					if err := h(feed); err != nil {
-						b.logf("[go-arisa] feed handler error (%s): %v", feed.Type, err)
-					}
-				}
-			}()
+			go b.dispatchFeed(ctx, ev.Feed)
 		}
 	}
 }

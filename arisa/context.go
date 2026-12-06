@@ -136,6 +136,12 @@ func (c *ChatContext) Reply(message string, threadID ...int64) error {
 	return c.client.Reply(c.Context(), c.Channel.ID, message, tid)
 }
 
+// ReplyTo sends message to another channel identified by target, which may be
+// a room name (string) or a chat id (int64, int, int32, uint64).
+func (c *ChatContext) ReplyTo(target any, message any) error {
+	return replyTo(c.client, c.bot, target, message)
+}
+
 func (c *ChatContext) ReplyMedia(input any, mode ...MediaMode) error {
 	files, err := normalizeMediaInput(input)
 	if err != nil {

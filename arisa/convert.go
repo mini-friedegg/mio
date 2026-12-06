@@ -27,6 +27,26 @@ func userFromProto(m *arisav1.Member) *User {
 	return u
 }
 
+func userFromFeedUser(f *arisav1.FeedUser) *User {
+	if f == nil {
+		return nil
+	}
+	return &User{ID: f.GetId(), Name: f.GetNickname()}
+}
+
+func usersFromFeedUsers(fs []*arisav1.FeedUser) []*User {
+	if len(fs) == 0 {
+		return nil
+	}
+	out := make([]*User, 0, len(fs))
+	for _, f := range fs {
+		if u := userFromFeedUser(f); u != nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func linkMemberTypeString(t arisav1.LinkMemberType) string {
 	switch t {
 	case arisav1.LinkMemberType_LINK_MEMBER_TYPE_HOST:
@@ -68,6 +88,12 @@ func messageFromProto(m *arisav1.MessageEvent) *MessageEvent {
 		Author:        userFromProto(m.GetAuthor()),
 		Text:          m.GetMessage(),
 		AttachmentRaw: m.GetAttachmentJson(),
+	}
+	if me.Channel != nil {
+		me.ChatID = me.Channel.ID
+	}
+	if me.Author != nil {
+		me.UserID = me.Author.ID
 	}
 
 	if raw := strings.TrimSpace(me.AttachmentRaw); raw != "" && raw != "null" {
