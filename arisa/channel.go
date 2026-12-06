@@ -72,8 +72,24 @@ func (ch *Channel) IsGroupChat() bool {
 	return ch.IsMultiChat() || ch.IsTeamChat()
 }
 
-func (ch *Channel) Reply(message string, threadID ...int64) error {
-	return ch.Send(message, threadID...)
+// Reply sends a message to the channel. Besides the plain form it accepts a
+// destination, the same way ChatContext.Reply does:
+//
+//	ch.Reply("안녕")
+//	ch.Reply("안녕", threadID)
+//	ch.Reply(chatID, "안녕")
+//	ch.Reply("방이름", "안녕")
+func (ch *Channel) Reply(first any, rest ...any) error {
+	if ch == nil {
+		return fmt.Errorf("arisa: channel is nil")
+	}
+	c, err := ch.requireClient()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ch.callCtx()
+	defer cancel()
+	return replyToDefault(ctx, c, ch.bot, ch.ID, 0, first, rest...)
 }
 
 // ReplyTo sends message to another channel identified by target, which may be

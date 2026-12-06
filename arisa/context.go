@@ -128,12 +128,24 @@ func (c *ChatContext) Client() *Client { return c.client }
 
 func (c *ChatContext) Bot() *Bot { return c.bot }
 
-func (c *ChatContext) Reply(message string, threadID ...int64) error {
-	tid := c.ThreadID
-	if len(threadID) > 0 {
-		tid = threadID[0]
+// Reply sends a message. It keeps the plain form and adds a destination form,
+// mirroring the overloads the original Node arisa API offered:
+//
+//	Reply("안녕")                     // this chat
+//	Reply("안녕", threadID)           // this chat, as a thread reply
+//	Reply(chatID, "안녕")             // another chat by id
+//	Reply("방이름", "안녕")            // another chat by room name
+//	Reply(chatID, "안녕", threadID)   // another chat by id, as a thread reply
+//	Reply("방이름", "안녕", threadID)  // another chat by room name, as a thread reply
+//
+// A string followed by an integer is always read as (message, threadID), so
+// every existing call keeps its meaning.
+func (c *ChatContext) Reply(first any, rest ...any) error {
+	channelID := int64(0)
+	if c.Channel != nil {
+		channelID = c.Channel.ID
 	}
-	return c.client.Reply(c.Context(), c.Channel.ID, message, tid)
+	return replyToDefault(c.Context(), c.client, c.bot, channelID, c.ThreadID, first, rest...)
 }
 
 // ReplyTo sends message to another channel identified by target, which may be

@@ -193,6 +193,26 @@ func (b *Bot) Reply(target any, message any) error {
 	return replyTo(b.client, b, target, message)
 }
 
+// ReplyToID sends message to the chat with the given id.
+func (b *Bot) ReplyToID(chatID int64, message any) error {
+	if chatID == 0 {
+		return fmt.Errorf("arisa: invalid channel id 0")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
+	defer cancel()
+	return replyToTarget(ctx, b.client, b, chatID, message, 0)
+}
+
+// ReplyToRoom sends message to the chat room whose name is roomName.
+func (b *Bot) ReplyToRoom(roomName string, message any) error {
+	if strings.TrimSpace(roomName) == "" {
+		return fmt.Errorf("arisa: room name is empty")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
+	defer cancel()
+	return replyToTarget(ctx, b.client, b, roomName, message, 0)
+}
+
 func replyTo(c *Client, b *Bot, target any, message any) error {
 	ch := resolveChannel(c, b, target)
 	if err := ch.Err(); err != nil {
@@ -202,18 +222,11 @@ func replyTo(c *Client, b *Bot, target any, message any) error {
 }
 
 func sendMessageAny(ch *Channel, message any) error {
-	switch m := message.(type) {
-	case string:
-		return ch.Send(m)
-	case []byte:
-		return ch.Send(string(m))
-	case fmt.Stringer:
-		return ch.Send(m.String())
-	case nil:
-		return fmt.Errorf("arisa: message is nil")
-	default:
-		return ch.Send(fmt.Sprint(m))
+	text, err := replyMessageText(message)
+	if err != nil {
+		return err
 	}
+	return ch.Send(text)
 }
 
 func resolveChannel(c *Client, b *Bot, target any) *Channel {
