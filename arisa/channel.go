@@ -31,6 +31,47 @@ func (ch *Channel) Err() error {
 	return ch.lookupErr
 }
 
+// IsDirectChat reports a 1:1 chat.
+func (ch *Channel) IsDirectChat() bool {
+	return ch != nil && ch.Type == "DirectChat"
+}
+
+// IsMultiChat reports a normal group chat.
+func (ch *Channel) IsMultiChat() bool {
+	return ch != nil && ch.Type == "MultiChat"
+}
+
+// IsOpenChat reports an OpenChat room, either OpenMultiChat ("OM") or
+// OpenDirectChat ("OD").
+func (ch *Channel) IsOpenChat() bool {
+	return ch.IsOpenMultiChat() || ch.IsOpenDirectChat()
+}
+
+// IsOpenMultiChat reports a group OpenChat room ("OM").
+func (ch *Channel) IsOpenMultiChat() bool {
+	return ch != nil && ch.Type == "OM"
+}
+
+// IsOpenDirectChat reports a 1:1 OpenChat room ("OD").
+func (ch *Channel) IsOpenDirectChat() bool {
+	return ch != nil && ch.Type == "OD"
+}
+
+// IsTeamChat reports a team chat. KakaoTalk stores it as "TeamChat" (some
+// builds/dumps shorten it to "TM").
+func (ch *Channel) IsTeamChat() bool {
+	if ch == nil {
+		return false
+	}
+	return ch.Type == "TeamChat" || ch.Type == "TM"
+}
+
+// IsGroupChat reports a room with several members: a normal group chat or a
+// team chat.
+func (ch *Channel) IsGroupChat() bool {
+	return ch.IsMultiChat() || ch.IsTeamChat()
+}
+
 func (ch *Channel) Reply(message string, threadID ...int64) error {
 	return ch.Send(message, threadID...)
 }
