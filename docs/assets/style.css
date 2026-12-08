@@ -248,7 +248,8 @@ html[data-theme="dark"] .tok-str { color: #7ee2a8; }
 .btn.primary:hover { filter: brightness(1.06); }
 
 /* cards */
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 20px 0 6px; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 20px 0 6px; }
+@media (max-width: 620px) { .cards { grid-template-columns: 1fr; } }
 .card {
   display: block; padding: 16px 17px; border: 1px solid var(--border);
   border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow);
@@ -307,6 +308,8 @@ td code { font-size: 12.8px; }
 /* search results */
 .search-status { display: none; margin: 0 0 18px; font-size: 13px; color: var(--text-mute); }
 .search-status.show { display: block; }
+body.searching .toc { display: none; }
+@media (min-width: 1181px) { body.searching .layout { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); } }
 mark.hit { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* footer */

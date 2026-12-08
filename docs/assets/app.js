@@ -212,6 +212,7 @@
 
   function runSearch(q) {
     q = q.trim().toLowerCase();
+    body.classList.toggle('searching', !!q);
     if (!q) {
       sections.forEach(function (s) { s.style.display = ''; });
       navLinks.forEach(function (a) { a.classList.remove('hidden'); });
