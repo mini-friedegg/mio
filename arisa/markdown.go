@@ -2,6 +2,12 @@ package arisa
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -182,4 +188,178 @@ func isWordByte(value byte) bool {
 	}
 	r := rune(value)
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+const defaultAdbPath = "adb"
+
+func (b *Bot) ReplyMarkdown(target any, message any) error {
+	if b == nil {
+		return errNoClient
+	}
+	return markdownToTarget(b.client, b, target, message)
+}
+
+func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
+	if c == nil {
+		return errNilChannel
+	}
+	var channelID int64
+	if c.Channel != nil {
+		channelID = c.Channel.ID
+	}
+	return replyMarkdown(c.client, c.bot, channelID, first, rest...)
+}
+
+func replyMarkdown(c *Client, b *Bot, channelID int64, first any, rest ...any) error {
+	if c == nil {
+		return errNoClient
+	}
+	switch len(rest) {
+	case 0:
+		return markdownToChannel(channelID, first)
+	case 1:
+		if _, ok := first.(string); ok {
+			if _, ok := replyInt64(rest[0]); ok {
+				return markdownToChannel(channelID, first)
+			}
+		}
+		if !isReplyTarget(first) {
+			return fmt.Errorf("arisa: unsupported reply target type %T", first)
+		}
+		return markdownToTarget(c, b, first, rest[0])
+	case 2:
+		if _, ok := replyInt64(rest[1]); !ok {
+			return fmt.Errorf("arisa: reply thread id must be an integer, got %T", rest[1])
+		}
+		if !isReplyTarget(first) {
+			return fmt.Errorf("arisa: unsupported reply target type %T", first)
+		}
+		return markdownToTarget(c, b, first, rest[0])
+	default:
+		return fmt.Errorf("arisa: reply accepts at most 3 arguments, got %d", len(rest)+1)
+	}
+}
+
+func markdownToChannel(channelID int64, message any) error {
+	if channelID == 0 {
+		return fmt.Errorf("arisa: reply channel id is 0")
+	}
+	text, err := replyMessageText(message)
+	if err != nil {
+		return err
+	}
+	return sendMarkdown(channelID, text)
+}
+
+func markdownToTarget(c *Client, b *Bot, target any, message any) error {
+	if c == nil {
+		return errNoClient
+	}
+	text, err := replyMessageText(message)
+	if err != nil {
+		return err
+	}
+	ch := resolveChannel(c, b, target)
+	if err := ch.Err(); err != nil {
+		return err
+	}
+	return sendMarkdown(ch.ID, text)
+}
+
+func sendMarkdown(channelID int64, markdown string) error {
+	if channelID <= 0 {
+		return errInvalidChannelID
+	}
+	parsed := ParseMarkdown(markdown)
+	if strings.TrimSpace(parsed.Text) == "" {
+		return errors.New("arisa: markdown message is empty")
+	}
+	attachment := ""
+	if len(parsed.Attachment) > 0 {
+		raw, err := json.Marshal(parsed.Attachment)
+		if err != nil {
+			return fmt.Errorf("arisa: encode attachment: %w", err)
+		}
+		attachment = string(raw)
+	}
+	path, serial, err := adbTarget()
+	if err != nil {
+		return err
+	}
+	return runAdbIntent(path, serial, channelID, parsed.Text, attachment)
+}
+
+func adbTarget() (string, string, error) {
+	path := defaultAdbPath
+	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
+		path = value
+	}
+	for _, name := range []string{"ADB_SERIAL", "ANDROID_SERIAL"} {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			return path, value, nil
+		}
+	}
+	serials, err := adbSerials(path)
+	if err != nil {
+		return "", "", err
+	}
+	if len(serials) == 0 {
+		return "", "", errors.New("arisa: no connected adb device")
+	}
+	return path, serials[0], nil
+}
+
+func adbSerials(path string) ([]string, error) {
+	output, err := exec.Command(path, "devices").Output()
+	if err != nil {
+		return nil, fmt.Errorf("arisa: adb devices: %w", err)
+	}
+	var serials []string
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[1] != "device" {
+			continue
+		}
+		serials = append(serials, fields[0])
+	}
+	return serials, nil
+}
+
+func runAdbIntent(path, serial string, channelID int64, text, attachment string) error {
+	cmd := exec.Command(path, "-s", serial, "shell", "sh", "-s")
+	cmd.Stdin = strings.NewReader(adbIntentScript(channelID, text, attachment))
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("arisa: adb send: %w: %s", err, strings.TrimSpace(output.String()))
+	}
+	result := output.String()
+	for _, failure := range []string{"Error:", "Exception", "Failure"} {
+		if strings.Contains(result, failure) {
+			return fmt.Errorf("arisa: adb send: %s", strings.TrimSpace(result))
+		}
+	}
+	return nil
+}
+
+func adbIntentScript(channelID int64, text, attachment string) string {
+	body := []string{
+		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
+		"-a android.intent.action.SEND -t text/plain",
+		"--es android.intent.extra.TEXT " + shellQuote(text),
+		"--es EXTRA_CHAT_MESSAGE " + shellQuote(text),
+	}
+	if attachment != "" {
+		body = append(body, "--es EXTRA_CHAT_ATTACHMENT "+shellQuote(attachment))
+	}
+	body = append(body,
+		"--ei EXTRA_CHAT_MESSAGE_TYPE_VALUE 1",
+		"--el key_id "+strconv.FormatInt(channelID, 10)+" --ei key_type 1 --ez key_from_direct_share true",
+	)
+	return strings.Join(body, " ") + "\n"
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

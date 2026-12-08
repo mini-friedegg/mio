@@ -56,8 +56,6 @@ var (
 	PrepareMediaBytes  = arisa.PrepareMediaBytes
 	WithMediaName      = arisa.WithMediaName
 	WithMediaMIME      = arisa.WithMediaMIME
-	WithAdbSerial      = arisa.WithAdbSerial
-	WithAdbPath        = arisa.WithAdbPath
 	ParseMarkdown      = arisa.ParseMarkdown
 	FormatMarkdown     = arisa.FormatMarkdown
 )

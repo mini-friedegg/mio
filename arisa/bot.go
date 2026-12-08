@@ -120,9 +120,6 @@ type Bot struct {
 	clientOpts []ClientOption
 	client     *Client
 
-	adbSerial string
-	adbPath   string
-
 	middlewares  []Middleware
 	commands     []*command
 	chatHandlers []Handler
