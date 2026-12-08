@@ -190,6 +190,8 @@
     }, { rootMargin: '-70px 0px -70% 0px', threshold: 0 });
     headings.forEach(function (h) { io.observe(h); });
   }
+  if (location.hash) setActive(location.hash.slice(1));
+  else if (headings.length) setActive(headings[0].id);
 
   /* ---------- search ---------- */
   var searchInput = document.getElementById('search');
