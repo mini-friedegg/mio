@@ -96,7 +96,8 @@ bot.ReplyMarkdown("테스트 1012", "## 브리핑\n- 급식")
 ```
 
 - `ChatContext.ReplyMarkdown(마크다운, threadID...)`, `Bot.ReplyMarkdown(방 이름·ID, 마크다운)` — `Reply`처럼 `string`·`[]byte`·`fmt.Stringer`를 받습니다
-- `adb` 시리얼은 따로 정하지 않아도 `adb devices`에서 `device` 상태인 기기를 찾아 씁니다. 환경변수 `ADB_SERIAL`·`ANDROID_SERIAL`이 있으면 그 값을 먼저 쓰고, `ADB_PATH`는 adb 실행 파일 경로입니다 (기본 `adb`). 연결된 기기가 없으면 `arisa: no connected adb device`를 돌려줍니다
+- `adb` 시리얼은 따로 정하지 않아도 `adb devices`에서 `online` 상태인 기기를 찾아 씁니다. 환경변수 `ADB_SERIAL`·`ANDROID_SERIAL`이 있으면 그 값을 먼저 쓰고, `ADB_PATH`는 adb 실행 파일 경로입니다 (기본 `adb`)
+- `adb`를 찾지 못하면 `arisa: ReplyMarkdown requires adb, but the "adb" executable was not found in PATH`, `adb devices`가 실패하면 `arisa: ReplyMarkdown failed to query adb devices`, 연결된 기기가 없으면 `arisa: ReplyMarkdown cannot send message: no online adb device connected ...`를 돌려줍니다
 - `am start` 인텐트를 넘기면 바로 돌아옵니다. 실제 서버 전송은 카톡이 비동기로 처리하므로, 도착 여부는 `KakaoTalk.db`의 `chat_sending_logs`에 행이 남는지로 확인합니다
 - 인텐트를 처리하지 못하면 `am` 출력의 `Error:`·`Failure`를 에러로 돌려줍니다
 - 서식을 쓰지 않은 평문도 같은 경로로 갑니다

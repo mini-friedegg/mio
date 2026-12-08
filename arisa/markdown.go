@@ -294,6 +294,9 @@ func adbTarget() (string, string, error) {
 	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
 		path = value
 	}
+	if _, err := exec.LookPath(path); err != nil {
+		return "", "", fmt.Errorf("arisa: ReplyMarkdown requires adb, but the %q executable was not found in PATH: %w", path, err)
+	}
 	for _, name := range []string{"ADB_SERIAL", "ANDROID_SERIAL"} {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 			return path, value, nil
@@ -304,7 +307,7 @@ func adbTarget() (string, string, error) {
 		return "", "", err
 	}
 	if len(serials) == 0 {
-		return "", "", errors.New("arisa: no connected adb device")
+		return "", "", errors.New("arisa: ReplyMarkdown cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
 	}
 	return path, serials[0], nil
 }
@@ -312,7 +315,7 @@ func adbTarget() (string, string, error) {
 func adbSerials(path string) ([]string, error) {
 	output, err := exec.Command(path, "devices").Output()
 	if err != nil {
-		return nil, fmt.Errorf("arisa: adb devices: %w", err)
+		return nil, fmt.Errorf("arisa: ReplyMarkdown failed to query adb devices: %w", err)
 	}
 	var serials []string
 	for _, line := range strings.Split(string(output), "\n") {
