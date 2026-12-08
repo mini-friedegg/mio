@@ -97,7 +97,8 @@ channel.ReplyMarkdown("- 목록")
 
 - `ChatContext.ReplyMarkdown(마크다운)`, `Channel.ReplyMarkdown(마크다운)`, `Bot.ReplyMarkdown(방 이름·ID, 마크다운)`
 - 기본 `adb` 대상은 `127.0.0.1:5555`이고, 환경변수 `ADB_SERIAL`·`ANDROID_SERIAL`, 옵션 `mio.WithAdbSerial(serial)`로 바꿉니다 (`ADB_PATH`, `mio.WithAdbPath(path)`는 adb 실행 파일 경로)
-- 기기에서 카톡이 전송을 마치면 돌아오고, 전송 실패는 `Error:`·`Failure` 출력과 함께 에러로 돌려줍니다
+- `am start` 인텐트를 넘기면 바로 돌아옵니다. 실제 서버 전송은 카톡이 비동기로 처리하므로, 도착 여부는 `KakaoTalk.db`의 `chat_sending_logs`에 행이 남는지로 확인합니다
+- 인텐트를 처리하지 못하면 `am` 출력의 `Error:`·`Failure`를 에러로 돌려줍니다
 - 서식을 쓰지 않은 평문도 같은 경로로 갑니다
 - 스레드(`ThreadID`)는 adb 인텐트로 지정할 수 없어 방에 그대로 보냅니다
 
