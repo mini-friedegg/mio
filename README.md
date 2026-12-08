@@ -61,10 +61,11 @@ func main() {
 - `GetChannels(검색어·ID)` — 조건에 맞는 방 목록
 - `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
   - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
+- `ReplyMarkdown(방 이름·ID, 마크다운)` — 서식이 적용된 말풍선을 `adb`로 전송
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
-- **응답**: `Reply(msg, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
+- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(마크다운)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
 - **조회**: `GetSource()`, `GetPrevChat(count...)`, `GetNextChat(count...)`, `GetThreadChats(threadID...)`, `GetReadMembers(msgID...)`, `GetUnreadMembers(msgID...)`
 - **프로필**: `GetProfileImageURL()` — 보낸 사람(답장이면 답장 대상)의 프로필 이미지 URL
 - **타입 판별**: `IsNormal()`, `IsPhoto()`, `IsVideo()`, `IsAudio()`, `IsFile()`, `IsReply()`, `IsMultiPhoto()`, `IsEmoticon()`
@@ -77,12 +78,28 @@ func main() {
 
 ### `Channel` (`channel`)
 - **정보**: `ID`, `Name`, `Type` (`DirectChat`, `MultiChat`, `OD`, `OM` 등)
-- **전송·제어**: `Send(msg, threadID...)`, `SendMedia(urlOrPathOrBytes, mode...)`, `SendImage(urlOrPath, opts...)`, `MarkAsRead()`, `Enter()`
+- **전송·제어**: `Send(msg, threadID...)`, `ReplyMarkdown(마크다운)`, `SendMedia(urlOrPathOrBytes, mode...)`, `SendImage(urlOrPath, opts...)`, `MarkAsRead()`, `Enter()`
 - **조회**: `GetInfo()`, `GetMembers()`, `GetMemberIDs()`, `GetUser(id)`, `GetBot()`, `GetAot()`, `GetMessage(id)`, `GetRecentChats(count...)`, `GetChatLog(sinceID, limit...)`, `GetReadMembers(msgID)`, `GetUnreadMembers(msgID)`, `GetThreadChats(threadID)`
 
 ### `Markdown` (`mio.ParseMarkdown`)
 
 카톡 말풍선의 굵게·기울임·취소선 서식은 `attachment.richText`로 전달됩니다. 본문에 쓴 `**굵게**`는 그대로 보이기 때문에, 보낼 본문과 `richText` attachment를 여기서 만들어 함께 넘깁니다.
+
+### `ReplyMarkdown`
+
+마크다운을 `ParseMarkdown`으로 변환해 `adb` 공유 인텐트로 보냅니다. `arisa` 응답 경로는 문자열만 실을 수 있어 서식이 붙지 않기 때문에, 서식이 필요한 메시지는 이 경로를 씁니다.
+
+```go
+chat.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
+bot.ReplyMarkdown("테스트 1012", "## 브리핑\n- 급식")
+channel.ReplyMarkdown("- 목록")
+```
+
+- `ChatContext.ReplyMarkdown(마크다운)`, `Channel.ReplyMarkdown(마크다운)`, `Bot.ReplyMarkdown(방 이름·ID, 마크다운)`
+- 기본 `adb` 대상은 `127.0.0.1:5555`이고, 환경변수 `ADB_SERIAL`·`ANDROID_SERIAL`, 옵션 `mio.WithAdbSerial(serial)`로 바꿉니다 (`ADB_PATH`, `mio.WithAdbPath(path)`는 adb 실행 파일 경로)
+- 기기에서 카톡이 전송을 마치면 돌아오고, 전송 실패는 `Error:`·`Failure` 출력과 함께 에러로 돌려줍니다
+- 서식을 쓰지 않은 평문도 같은 경로로 갑니다
+- 스레드(`ThreadID`)는 adb 인텐트로 지정할 수 없어 방에 그대로 보냅니다
 
 ```go
 parsed := mio.ParseMarkdown("**ㅎㅇ** *반가워* ~~아쉽~~")
