@@ -62,7 +62,13 @@ func main() {
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
 - **응답**: `Reply(msg, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
 - **조회**: `GetSource()`, `GetPrevChat(count...)`, `GetNextChat(count...)`, `GetThreadChats(threadID...)`, `GetReadMembers(msgID...)`, `GetUnreadMembers(msgID...)`
+- **프로필**: `GetProfileImageURL()` — 보낸 사람(답장이면 답장 대상)의 프로필 이미지 URL
 - **타입 판별**: `IsNormal()`, `IsPhoto()`, `IsVideo()`, `IsAudio()`, `IsFile()`, `IsReply()`, `IsMultiPhoto()`, `IsEmoticon()`
+
+### `Client` (`bot.Client()`)
+- `GetUser(ctx, channelID, userID)` / `GetUsers(ctx, channelID, userIDs)` — 멤버 조회
+- `GetProfileImageURL(ctx, userID)` — 유저 프로필 이미지 URL (원본 → 전체 → 썸네일 → 오픈프로필 순으로 찾고, 없으면 빈 문자열)
+- `GetChannel(ctx, channelID)`, `GetMessage(ctx, channelID, messageID)`, `RawQuery(ctx, sql, params...)`, `Decrypt(ctx, ciphertext, enc)`, `GetCredential(ctx)`, `GetAot(ctx)`
 
 ### `Channel` (`channel`)
 - **정보**: `ID`, `Name`, `Type` (`DirectChat`, `MultiChat`, `OD`, `OM` 등)
