@@ -5,29 +5,29 @@ import "github.com/mini-friedegg/mio/arisa"
 const DefaultAddr = arisa.DefaultAddr
 
 type (
-	Client         = arisa.Client
-	ClientOption   = arisa.ClientOption
-	EventStream    = arisa.EventStream
-	Bot            = arisa.Bot
-	BotOption      = arisa.BotOption
-	CommandOption  = arisa.CommandOption
-	CommandInfo    = arisa.CommandInfo
-	ChatContext    = arisa.ChatContext
-	Chat           = arisa.ChatContext
-	Handler        = arisa.Handler
-	Middleware     = arisa.Middleware
-	FeedHandler    = arisa.FeedHandler
-	MediaFile      = arisa.MediaFile
-	MediaMode      = arisa.MediaMode
-	MediaOption    = arisa.MediaOption
-	MarkdownSender = arisa.MarkdownSender
-	MarkdownOption = arisa.MarkdownOption
-	User           = arisa.User
-	Channel        = arisa.Channel
-	MessageEvent   = arisa.MessageEvent
-	FeedEvent      = arisa.FeedEvent
-	Credential     = arisa.Credential
-	Aot            = arisa.Aot
+	Client        = arisa.Client
+	ClientOption  = arisa.ClientOption
+	EventStream   = arisa.EventStream
+	Bot           = arisa.Bot
+	BotOption     = arisa.BotOption
+	CommandOption = arisa.CommandOption
+	CommandInfo   = arisa.CommandInfo
+	ChatContext   = arisa.ChatContext
+	Chat          = arisa.ChatContext
+	Handler       = arisa.Handler
+	Middleware    = arisa.Middleware
+	FeedHandler   = arisa.FeedHandler
+	MediaFile     = arisa.MediaFile
+	MediaMode     = arisa.MediaMode
+	MediaOption   = arisa.MediaOption
+	Attachment    = arisa.Attachment
+	MarkdownText  = arisa.MarkdownText
+	User          = arisa.User
+	Channel       = arisa.Channel
+	MessageEvent  = arisa.MessageEvent
+	FeedEvent     = arisa.FeedEvent
+	Credential    = arisa.Credential
+	Aot           = arisa.Aot
 )
 
 const (
@@ -56,6 +56,6 @@ var (
 	PrepareMediaBytes  = arisa.PrepareMediaBytes
 	WithMediaName      = arisa.WithMediaName
 	WithMediaMIME      = arisa.WithMediaMIME
-	WithAdbPath        = arisa.WithAdbPath
+	ParseMarkdown      = arisa.ParseMarkdown
 	FormatMarkdown     = arisa.FormatMarkdown
 )

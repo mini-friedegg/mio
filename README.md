@@ -61,7 +61,6 @@ func main() {
 - `GetChannels(검색어·ID)` — 조건에 맞는 방 목록
 - `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
   - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
-- `Markdown(adb 시리얼)` — 카톡 서식(richText) 전송기
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
@@ -81,23 +80,28 @@ func main() {
 - **전송·제어**: `Send(msg, threadID...)`, `SendMedia(urlOrPathOrBytes, mode...)`, `SendImage(urlOrPath, opts...)`, `MarkAsRead()`, `Enter()`
 - **조회**: `GetInfo()`, `GetMembers()`, `GetMemberIDs()`, `GetUser(id)`, `GetBot()`, `GetAot()`, `GetMessage(id)`, `GetRecentChats(count...)`, `GetChatLog(sinceID, limit...)`, `GetReadMembers(msgID)`, `GetUnreadMembers(msgID)`, `GetThreadChats(threadID)`
 
-### `Markdown` (`bot.Markdown(adb 시리얼)`)
+### `Markdown` (`mio.ParseMarkdown`)
 
-카톡의 굵게·기울임·취소선 서식은 `attachment.richText`에만 실리기 때문에 `Reply`·`Send`(arisa 경로)로는 보낼 수 없습니다. `bot.Markdown`은 adb로 카톡 공유 인텐트를 보내 그 서식을 그대로 붙입니다.
+카톡 말풍선의 굵게·기울임·취소선 서식은 `attachment.richText`로 전달됩니다. 본문에 쓴 `**굵게**`는 그대로 보이기 때문에, 보낼 본문과 `richText` attachment를 여기서 만들어 함께 넘깁니다.
 
 ```go
-markdown := bot.Markdown("127.0.0.1:5555")
+parsed := mio.ParseMarkdown("**ㅎㅇ** *반가워* ~~아쉽~~")
 
-markdown.Send("정보", "## 오늘 브리핑\n**급식**: 김치찌개\n*날씨* ~~비~~\n- 준비물\n- 숙제")
-
-err := markdown.SendID(chatID, "**굵게** *기울임* ~~취소선~~")
+fmt.Println(parsed.Text)
+fmt.Println(parsed.Attachment)
 ```
 
-- `Send(방 이름·ID, 마크다운)` / `SendID(chatID, 마크다운)` — 마크다운을 서식 범위로 바꿔 전송
-  - 지원: `**굵게**`·`__굵게__`, `*기울임*`·`_기울임_`, `~~취소선~~`, `` `코드` ``(글자만), `# 제목`(줄 전체 굵게), `- 목록`(•), `> 인용`, `---`(구분선)
-- `SendRich(방, 본문, attachment)` / `SendRichID(chatID, 본문, attachment)` — `attachment`(`mio.Attachment`)를 직접 지정
-- `FormatMarkdown(마크다운)` — 전송 없이 `(본문, attachment)`만 만듭니다. 범위 단위는 UTF-16 코드유닛
-- adb 경로는 `WithAdbPath(경로)`로 바꿀 수 있고, 전송할 때 카톡이 포그라운드로 올라옵니다
+```go
+text, attachment := mio.FormatMarkdown("## 오늘 브리핑\n**급식**: 김치찌개\n- 준비물")
+
+fmt.Println(text)
+fmt.Println(attachment)
+```
+
+- `ParseMarkdown(마크다운)` — `MarkdownText{Text, Attachment}`로 변환합니다. `Attachment`는 `mio.Attachment`입니다
+- `FormatMarkdown(마크다운)` — 같은 변환을 `(본문, attachment)` 두 값으로 돌려줍니다
+- 지원: `**굵게**`·`__굵게__`, `*기울임*`·`_기울임_`, `~~취소선~~`, `` `코드` ``(글자만), `# 제목`(줄 전체 굵게), `- 목록`(•), `> 인용`, `---`(구분선)
+- 범위 단위는 UTF-16 코드유닛입니다 (이모지 포함)
 
 ## 라이선스
 
