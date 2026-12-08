@@ -298,6 +298,10 @@ func (c *Client) GetChannelMembers(ctx context.Context, channelID int64) (*Chann
 }
 
 func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map[string]any, error) {
+	return c.rawQuery(ctx, sql, 0, params...)
+}
+
+func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...any) ([]map[string]any, error) {
 	paramsJSON := "[]"
 	if len(params) > 0 {
 		b, err := json.Marshal(params)
@@ -307,9 +311,15 @@ func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map
 		paramsJSON = string(b)
 	}
 
+	req := &arisav1.RawQueryRequest{Sql: sql, ParamsJson: paramsJSON}
+	if limit > 0 {
+		n := uint32(limit)
+		req.Limit = &n
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.RawQuery(ctx, &arisav1.RawQueryRequest{Sql: sql, ParamsJson: paramsJSON})
+	res, err := c.rpc.RawQuery(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("arisa: raw query: %w", err)
 	}

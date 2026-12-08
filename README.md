@@ -57,6 +57,10 @@ func main() {
 - `On("chat" | "feed", handler)` — 이벤트 핸들러 등록 (`func(chat, channel)` / `func(chat)`)
 - `Start(ctx)` / `Close()` — 이벤트 수신, 고루틴 병렬 처리, 초기 연결 및 끊김 시 자동 재연결
 - `GetAot()` — `DeviceUUID`, `AccessToken` 조회
+- `GetChannel(이름·ID)` — 방 하나 조회 (없는 방은 `Err()`)
+- `GetChannels(검색어·ID)` — 조건에 맞는 방 목록
+- `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
+  - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
@@ -68,7 +72,8 @@ func main() {
 ### `Client` (`bot.Client()`)
 - `GetUser(ctx, channelID, userID)` / `GetUsers(ctx, channelID, userIDs)` — 멤버 조회
 - `GetProfileImageURL(ctx, userID)` — 유저 프로필 이미지 URL (원본 → 전체 → 썸네일 → 오픈프로필 순으로 찾고, 없으면 빈 문자열)
-- `GetChannel(ctx, channelID)`, `GetMessage(ctx, channelID, messageID)`, `RawQuery(ctx, sql, params...)`, `Decrypt(ctx, ciphertext, enc)`, `GetCredential(ctx)`, `GetAot(ctx)`
+- `GetChannel(ctx, channelID)`, `GetAllChannels(ctx)` — 방 하나 / 봇이 들어가 있는 모든 방
+- `GetMessage(ctx, channelID, messageID)`, `RawQuery(ctx, sql, params...)`, `Decrypt(ctx, ciphertext, enc)`, `GetCredential(ctx)`, `GetAot(ctx)`
 
 ### `Channel` (`channel`)
 - **정보**: `ID`, `Name`, `Type` (`DirectChat`, `MultiChat`, `OD`, `OM` 등)
