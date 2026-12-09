@@ -377,6 +377,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
         <h2 id="types">타입</h2>
         <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>.</p>
         <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code> 같은 첨부 접근자를 가집니다.</p>
+        <p><strong>Target</strong> — <code>interface{ ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다.</p>
         <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>, <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeReply</code> = 26.</p>
       </section>
 
