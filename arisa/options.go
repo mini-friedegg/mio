@@ -3,7 +3,6 @@ package arisa
 import "context"
 
 type callConfig struct {
-	ctx       context.Context
 	thread    int64
 	hasThread bool
 	messageID int64
@@ -12,7 +11,6 @@ type callConfig struct {
 }
 
 type sendConfig struct {
-	ctx       context.Context
 	thread    int64
 	hasThread bool
 	mode      MediaMode
@@ -27,16 +25,6 @@ type CallOption interface {
 type SendOption interface {
 	applySend(*sendConfig)
 }
-
-type contextOption struct {
-	ctx context.Context
-}
-
-func (o contextOption) applyCall(c *callConfig) { c.ctx = o.ctx }
-
-func (o contextOption) applySend(c *sendConfig) { c.ctx = o.ctx }
-
-func (o contextOption) applyKakaoLinkSend(c *kakaoLinkSendConfig) { c.ctx = o.ctx }
 
 type threadOption struct {
 	id int64
@@ -75,10 +63,6 @@ type mediaModeOption struct {
 }
 
 func (o mediaModeOption) applySend(c *sendConfig) { c.mode, c.hasMode = o.mode, true }
-
-func WithContext(ctx context.Context) contextOption {
-	return contextOption{ctx: ctx}
-}
 
 func WithThread(threadID int64) threadOption {
 	return threadOption{id: threadID}
@@ -126,13 +110,6 @@ func newSendConfig(opts []SendOption) sendConfig {
 	return cfg
 }
 
-func (cfg *callConfig) context(fallback context.Context) context.Context {
-	if cfg.ctx != nil {
-		return cfg.ctx
-	}
-	return orBackground(fallback)
-}
-
 func (cfg *callConfig) threadID(fallback int64) int64 {
 	if cfg.hasThread {
 		return cfg.thread
@@ -152,13 +129,6 @@ func (cfg *callConfig) chatLimit(fallback int) int {
 		return cfg.limit
 	}
 	return fallback
-}
-
-func (cfg *sendConfig) context(fallback context.Context) context.Context {
-	if cfg.ctx != nil {
-		return cfg.ctx
-	}
-	return orBackground(fallback)
 }
 
 func (cfg *sendConfig) threadID(fallback int64) int64 {

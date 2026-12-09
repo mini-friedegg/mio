@@ -107,6 +107,18 @@ func (c *ChatContext) Context() context.Context {
 	return c.ctx
 }
 
+func (c *ChatContext) WithContext(ctx context.Context) *ChatContext {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	clone.ctx = ctx
+	return &clone
+}
+
 func (c *ChatContext) Client() *Client {
 	if c == nil {
 		return nil
@@ -133,7 +145,7 @@ func (c *ChatContext) Reply(text string, opts ...SendOption) error {
 		return ErrNilChat
 	}
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err
@@ -146,7 +158,7 @@ func (c *ChatContext) ReplyMedia[M MediaInput](input M, opts ...SendOption) erro
 		return ErrNilChat
 	}
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err
@@ -255,8 +267,7 @@ func (c *ChatContext) GetSource(opts ...CallOption) (*ChatContext, error) {
 	if c == nil || c.Raw == nil || c.client == nil {
 		return nil, nil
 	}
-	cfg := newCallConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	srcID := c.Raw.SourceID()
 	if srcID == 0 {
 		return nil, nil
@@ -270,12 +281,12 @@ func (c *ChatContext) GetSource(opts ...CallOption) (*ChatContext, error) {
 
 func (c *ChatContext) GetReadMembers(opts ...CallOption) ([]*User, error) {
 	cfg := newCallConfig(opts)
-	return c.membersByWatermark(cfg.context(c.Context()), true, cfg.messageID)
+	return c.membersByWatermark(c.Context(), true, cfg.messageID)
 }
 
 func (c *ChatContext) GetUnreadMembers(opts ...CallOption) ([]*User, error) {
 	cfg := newCallConfig(opts)
-	return c.membersByWatermark(cfg.context(c.Context()), false, cfg.messageID)
+	return c.membersByWatermark(c.Context(), false, cfg.messageID)
 }
 
 func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {
@@ -302,7 +313,7 @@ func (c *ChatContext) GetThreadChats(opts ...CallOption) ([]*ChatContext, error)
 		return nil, ErrNilChannel
 	}
 	cfg := newCallConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	tid := cfg.threadID(c.ThreadID)
 	if tid == 0 {
 		tid = c.ID
@@ -334,7 +345,7 @@ func (c *ChatContext) adjacentChat(cfg *callConfig, op, order string) (*ChatCont
 	if c.Channel == nil {
 		return nil, ErrNilChannel
 	}
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	rows, err := c.client.RawQuery(ctx,
 		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND _id %s (SELECT _id FROM chat_logs WHERE chat_id = ? AND id = ?) ORDER BY _id %s LIMIT 1 OFFSET ?", op, order),
 		c.Channel.ID, c.Channel.ID, c.ID, cfg.chatCount(1)-1,
@@ -386,8 +397,7 @@ func (c *ChatContext) GetMentions(opts ...CallOption) ([]*User, error) {
 		}
 		return users, nil
 	}
-	cfg := newCallConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	var channelID int64
 	if c.Channel != nil {
 		channelID = c.Channel.ID

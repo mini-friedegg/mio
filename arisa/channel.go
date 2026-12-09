@@ -68,12 +68,12 @@ func (ch *Channel) IsTeamChat() bool {
 
 func (ch *Channel) IsGroupChat() bool { return ch.IsMultiChat() || ch.IsTeamChat() }
 
-func (ch *Channel) Send(text string, opts ...SendOption) error {
+func (ch *Channel) Send(ctx context.Context, text string, opts ...SendOption) error {
 	if _, err := ch.requireClient(); err != nil {
 		return err
 	}
+	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(nil)
 	channelID, err := cfg.channel(ctx, ch.client, ch.bot, ch.ID)
 	if err != nil {
 		return err
@@ -83,12 +83,12 @@ func (ch *Channel) Send(text string, opts ...SendOption) error {
 	})
 }
 
-func (ch *Channel) SendMedia[M MediaInput](input M, opts ...SendOption) error {
+func (ch *Channel) SendMedia[M MediaInput](ctx context.Context, input M, opts ...SendOption) error {
 	if _, err := ch.requireClient(); err != nil {
 		return err
 	}
+	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(nil)
 	channelID, err := cfg.channel(ctx, ch.client, ch.bot, ch.ID)
 	if err != nil {
 		return err
@@ -102,31 +102,28 @@ func (ch *Channel) SendMedia[M MediaInput](input M, opts ...SendOption) error {
 	})
 }
 
-func (ch *Channel) SendImage(source string, opts ...MediaOption) error {
-	mf, err := prepareMedia(nil, source, opts...)
+func (ch *Channel) SendImage(ctx context.Context, source string, opts ...MediaOption) error {
+	mf, err := prepareMedia(orBackground(ctx), source, opts...)
 	if err != nil {
 		return err
 	}
-	return ch.SendMedia([]MediaFile{mf}, WithMediaMode(MediaSingle))
+	return ch.SendMedia(ctx, []MediaFile{mf}, WithMediaMode(MediaSingle))
 }
 
-func (ch *Channel) MarkAsRead(opts ...CallOption) error {
-	cfg := newCallConfig(opts)
-	return ch.call(cfg.context(nil), func(ctx context.Context, c *Client) error {
+func (ch *Channel) MarkAsRead(ctx context.Context) error {
+	return ch.call(orBackground(ctx), func(ctx context.Context, c *Client) error {
 		return c.MarkRead(ctx, ch.ID)
 	})
 }
 
-func (ch *Channel) Enter(opts ...CallOption) error {
-	cfg := newCallConfig(opts)
-	return ch.call(cfg.context(nil), func(ctx context.Context, c *Client) error {
+func (ch *Channel) Enter(ctx context.Context) error {
+	return ch.call(orBackground(ctx), func(ctx context.Context, c *Client) error {
 		return c.EnterChannel(ctx, ch.ID)
 	})
 }
 
-func (ch *Channel) GetInfo(opts ...CallOption) (*Channel, error) {
-	cfg := newCallConfig(opts)
-	info, err := callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) (*Channel, error) {
+func (ch *Channel) GetInfo(ctx context.Context) (*Channel, error) {
+	info, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Channel, error) {
 		return c.GetChannel(ctx, ch.ID)
 	})
 	if err != nil || info == nil {
@@ -137,38 +134,34 @@ func (ch *Channel) GetInfo(opts ...CallOption) (*Channel, error) {
 	return info, nil
 }
 
-func (ch *Channel) GetMembers(opts ...CallOption) (*ChannelMembers, error) {
-	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) (*ChannelMembers, error) {
+func (ch *Channel) GetMembers(ctx context.Context) (*ChannelMembers, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*ChannelMembers, error) {
 		return c.GetChannelMembers(ctx, ch.ID)
 	})
 }
 
-func (ch *Channel) GetMemberIDs(opts ...CallOption) ([]int64, error) {
-	m, err := ch.GetMembers(opts...)
+func (ch *Channel) GetMemberIDs(ctx context.Context) ([]int64, error) {
+	m, err := ch.GetMembers(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return m.ActiveMemberIDs, nil
 }
 
-func (ch *Channel) GetUser(userID int64, opts ...CallOption) (*User, error) {
-	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) (*User, error) {
+func (ch *Channel) GetUser(ctx context.Context, userID int64) (*User, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*User, error) {
 		return c.GetUser(ctx, ch.ID, userID)
 	})
 }
 
-func (ch *Channel) GetBot(opts ...CallOption) (*User, error) {
-	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) (*User, error) {
+func (ch *Channel) GetBot(ctx context.Context) (*User, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*User, error) {
 		return c.GetBot(ctx, ch.ID)
 	})
 }
 
-func (ch *Channel) GetMessage(id int64, opts ...CallOption) (*ChatContext, error) {
-	cfg := newCallConfig(opts)
-	ctx := cfg.context(nil)
+func (ch *Channel) GetMessage(ctx context.Context, id int64) (*ChatContext, error) {
+	ctx = orBackground(ctx)
 	m, err := callChannel(ctx, ch, func(ctx context.Context, c *Client) (*MessageEvent, error) {
 		return c.GetMessage(ctx, ch.ID, id)
 	})
@@ -178,9 +171,9 @@ func (ch *Channel) GetMessage(id int64, opts ...CallOption) (*ChatContext, error
 	return newChatContext(ctx, ch.client, ch.bot, m), nil
 }
 
-func (ch *Channel) GetRecentChats(opts ...CallOption) ([]*ChatContext, error) {
+func (ch *Channel) GetRecentChats(ctx context.Context, opts ...CallOption) ([]*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? ORDER BY _id DESC LIMIT %d", cfg.chatCount(1)), ch.ID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -190,9 +183,9 @@ func (ch *Channel) GetRecentChats(opts ...CallOption) ([]*ChatContext, error) {
 	})
 }
 
-func (ch *Channel) GetChatLog(sinceID int64, opts ...CallOption) ([]*ChatContext, error) {
+func (ch *Channel) GetChatLog(ctx context.Context, sinceID int64, opts ...CallOption) ([]*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND id > ? ORDER BY _id ASC LIMIT %d", cfg.chatLimit(200)), ch.ID, sinceID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -201,12 +194,11 @@ func (ch *Channel) GetChatLog(sinceID int64, opts ...CallOption) ([]*ChatContext
 	})
 }
 
-func (ch *Channel) GetThreadChats(threadID int64, opts ...CallOption) ([]*ChatContext, error) {
+func (ch *Channel) GetThreadChats(ctx context.Context, threadID int64, opts ...CallOption) ([]*ChatContext, error) {
 	if threadID == 0 {
 		return nil, nil
 	}
-	cfg := newCallConfig(opts)
-	return callChannel(cfg.context(nil), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, "SELECT id FROM chat_logs WHERE chat_id = ? AND thread_id = ? ORDER BY _id ASC", ch.ID, threadID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -215,14 +207,12 @@ func (ch *Channel) GetThreadChats(threadID int64, opts ...CallOption) ([]*ChatCo
 	})
 }
 
-func (ch *Channel) GetReadMembers(messageID int64, opts ...CallOption) ([]*User, error) {
-	cfg := newCallConfig(opts)
-	return ch.membersByWatermark(cfg.context(nil), true, messageID)
+func (ch *Channel) GetReadMembers(ctx context.Context, messageID int64) ([]*User, error) {
+	return ch.membersByWatermark(orBackground(ctx), true, messageID)
 }
 
-func (ch *Channel) GetUnreadMembers(messageID int64, opts ...CallOption) ([]*User, error) {
-	cfg := newCallConfig(opts)
-	return ch.membersByWatermark(cfg.context(nil), false, messageID)
+func (ch *Channel) GetUnreadMembers(ctx context.Context, messageID int64) ([]*User, error) {
+	return ch.membersByWatermark(orBackground(ctx), false, messageID)
 }
 
 func (ch *Channel) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {

@@ -46,11 +46,10 @@ func (c *ChatContext) GetProfileImageURL(opts ...CallOption) (string, error) {
 	if c == nil {
 		return "", ErrNilChat
 	}
-	cfg := newCallConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	target := c.User
 	if c.IsReply() {
-		if src, err := c.GetSource(WithContext(ctx)); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
+		if src, err := c.GetSource(); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
 			target = src.User
 		}
 	}

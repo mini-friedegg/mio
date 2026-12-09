@@ -338,7 +338,7 @@ func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
 		return ErrNilChat
 	}
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err
@@ -351,7 +351,7 @@ func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText, opts ...SendO
 		return ErrNilChat
 	}
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(c.Context())
+	ctx := c.Context()
 	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err

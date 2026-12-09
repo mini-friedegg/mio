@@ -16,12 +16,11 @@ const (
 	allChannelsBatch    = 200
 )
 
-func (b *Bot) GetAllChannels(opts ...CallOption) ([]*Channel, error) {
+func (b *Bot) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 	if b == nil || b.client == nil {
 		return nil, ErrNoClient
 	}
-	cfg := newCallConfig(opts)
-	ctx, cancel := withTimeout(cfg.context(nil), replyLookupTimeout)
+	ctx, cancel := withTimeout(orBackground(ctx), replyLookupTimeout)
 	defer cancel()
 	channels, err := b.client.GetAllChannels(ctx)
 	if err != nil {

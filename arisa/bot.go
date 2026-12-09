@@ -259,28 +259,26 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 
 func (b *Bot) Client() *Client { return b.client }
 
-func (b *Bot) GetChannel[T Target](target T, opts ...CallOption) (*Channel, error) {
+func (b *Bot) GetChannel[T Target](ctx context.Context, target T) (*Channel, error) {
 	if b == nil {
 		return nil, ErrNoClient
 	}
-	cfg := newCallConfig(opts)
-	return resolveChannel(cfg.context(nil), b.client, b, target)
+	return resolveChannel(orBackground(ctx), b.client, b, target)
 }
 
-func (b *Bot) GetChannels[T Target](target T, opts ...CallOption) ([]*Channel, error) {
+func (b *Bot) GetChannels[T Target](ctx context.Context, target T) ([]*Channel, error) {
 	if b == nil {
 		return nil, ErrNoClient
 	}
-	cfg := newCallConfig(opts)
-	return resolveChannels(cfg.context(nil), b.client, b, target)
+	return resolveChannels(orBackground(ctx), b.client, b, target)
 }
 
-func (b *Bot) Reply[T Target](target T, text string, opts ...SendOption) error {
+func (b *Bot) Reply[T Target](ctx context.Context, target T, text string, opts ...SendOption) error {
 	if b == nil {
 		return ErrNoClient
 	}
+	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(nil)
 	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
 	if err != nil {
 		return err
@@ -288,12 +286,12 @@ func (b *Bot) Reply[T Target](target T, text string, opts ...SendOption) error {
 	return replyToChannel(ctx, b.client, channelID, text, cfg.threadID(0))
 }
 
-func (b *Bot) ReplyMarkdown[T Target](target T, text string, opts ...SendOption) error {
+func (b *Bot) ReplyMarkdown[T Target](ctx context.Context, target T, text string, opts ...SendOption) error {
 	if b == nil {
 		return ErrNoClient
 	}
+	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(nil)
 	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
 	if err != nil {
 		return err
@@ -301,12 +299,12 @@ func (b *Bot) ReplyMarkdown[T Target](target T, text string, opts ...SendOption)
 	return sendMarkdown(ctx, channelID, text)
 }
 
-func (b *Bot) ReplyRawMarkdown[T Target](target T, text string, rich RichText, opts ...SendOption) error {
+func (b *Bot) ReplyRawMarkdown[T Target](ctx context.Context, target T, text string, rich RichText, opts ...SendOption) error {
 	if b == nil {
 		return ErrNoClient
 	}
+	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
-	ctx := cfg.context(nil)
 	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
 	if err != nil {
 		return err
@@ -504,12 +502,11 @@ func rowString(row map[string]any, key string) string {
 	return s
 }
 
-func (b *Bot) GetAot(opts ...CallOption) (*Aot, error) {
+func (b *Bot) GetAot(ctx context.Context) (*Aot, error) {
 	if b == nil || b.client == nil {
 		return nil, ErrNoClient
 	}
-	cfg := newCallConfig(opts)
-	ctx, cancel := withTimeout(cfg.context(nil), 10*time.Second)
+	ctx, cancel := withTimeout(orBackground(ctx), 10*time.Second)
 	defer cancel()
 	return b.client.GetAot(ctx)
 }

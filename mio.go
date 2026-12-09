@@ -206,7 +206,6 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 }
 
 var (
-	WithContext   = arisa.WithContext
 	WithThread    = arisa.WithThread
 	WithMessageID = arisa.WithMessageID
 	WithCount     = arisa.WithCount

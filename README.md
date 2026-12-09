@@ -54,22 +54,23 @@ func main() {
 }
 ```
 
-## 옵션
+## 컨텍스트와 옵션
 
-조회·전송 메서드는 마지막 인자로 옵션을 받습니다. `CallOption`은 조회·실행 쪽, `SendOption`은 전송 쪽이고, `WithContext(ctx)`가 반환하는 값은 두 인터페이스와 `KakaoLinkSendOption`을 모두 만족합니다. 그래서 `context` 하나만 넘길 때도 메서드마다 다른 이름을 쓸 필요가 없습니다.
+조회·전송 메서드는 Go 표준대로 `context.Context`를 첫 번째 인자로 받습니다. `nil`을 넘겨도 `context.Background()`로 처리합니다. `ChatContext`는 핸들러에 전달되는 요청 스코프 객체라서 안에서 `c.Context()`를 쓰고, 다른 `ctx`를 쓰려면 `net/http`의 `Request.WithContext`처럼 `c.WithContext(ctx)`로 `ctx`만 바꾼 복사본을 만듭니다.
 
 ```go
-c.Reply("안녕", mio.WithContext(ctx), mio.WithThread(threadID))
-c.Reply("다른 방", mio.WithTarget("내 채팅방"))
-ch.SendMedia("./a.png", mio.WithMediaMode(mio.MediaSingle))
-bot.GetChannel("내 채팅방", mio.WithContext(ctx))
-c.GetRecentChats(mio.WithCount(10))
-c.GetChatLog(0, mio.WithLimit(50))
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+
+bot.Reply(ctx, "내 채팅방", "안녕")
+ch.Send(ctx, "안녕")
+c.Reply("이 방에", mio.WithThread(threadID))
+c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
+ch.GetRecentChats(ctx, mio.WithCount(10))
 ```
 
 | 옵션 | 받는 곳 | 설명 |
 | --- | --- | --- |
-| `WithContext(ctx)` | `CallOption`·`SendOption` | 호출에 쓸 `context.Context` |
 | `WithThread(threadID)` | `CallOption`·`SendOption` | 스레드 ID (0이면 스레드 없이) |
 | `WithTarget(방)` | `SendOption` | 받는 방을 이름·ID로 바꿈 |
 | `WithMediaMode(mode)` | `SendOption` | `MediaSingle`·`MediaMultiple` |
@@ -85,9 +86,9 @@ c.GetChatLog(0, mio.WithLimit(50))
 - `OnE(이벤트, handler) error` — `On`과 같지만 panic 대신 error를 돌려줍니다.
 - `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `OnPanic`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
 - `Start(ctx)` / `Close()` / `CloseContext(ctx)` / `Wait()` — 수신 시작과 종료(`Close`는 실행 중 핸들러를 기다림)
-- `GetChannel(이름·ID, 옵션...) (*Channel, error)`, `GetChannels(이름·ID, 옵션...)`, `GetAllChannels(옵션...)`
-- `Reply(방, 본문, 옵션...)`, `ReplyMarkdown(방, 본문, 옵션...)`, `ReplyRawMarkdown(방, 본문, richText, 옵션...)`
-- `Client()`, `GetAot(옵션...)`, `Commands()`, `KakaoLink(appKey, origin)`
+- `GetChannel(ctx, 이름·ID) (*Channel, error)`, `GetChannels(ctx, 이름·ID)`, `GetAllChannels(ctx)`
+- `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`
+- `Client()`, `GetAot(ctx)`, `Commands()`, `KakaoLink(appKey, origin)`
 
 ### 핸들러
 
@@ -109,7 +110,7 @@ bot.Command("핑", func(c *mio.ChatContext) error { return c.Reply("퐁") })
 ### ChatContext
 
 - 필드: `ID`, `ThreadID`, `Channel`, `User`, `Message`, `Command`, `Param`, `Args`, `Attachment`, `Raw`
-- 컨텍스트: `Context()` — 핸들러에 전달된 `context.Context`(없으면 `context.Background()`)
+- 컨텍스트: `Context()` — 핸들러에 전달된 `context.Context`(없으면 `context.Background()`), `WithContext(ctx)` — `ctx`만 바꾼 복사본
 - 응답: `Reply(본문, 옵션...)`, `ReplyMarkdown(본문, 옵션...)`, `ReplyRawMarkdown(본문, richText, 옵션...)`, `ReplyMedia(input, 옵션...)`, `ReplyImage(source, 미디어 옵션...)`, `ReplyImageBytes(name, data)`
 - 조회: `GetSource(옵션...)`, `GetPrevChat(옵션...)`, `GetNextChat(옵션...)`, `GetThreadChats(옵션...)`, `GetReadMembers(옵션...)`, `GetUnreadMembers(옵션...)`, `GetMentions(옵션...)`, `GetProfileImageURL(옵션...)`
 - 판별: `IsNormal`, `IsPhoto`, `IsVideo`, `IsAudio`, `IsFile`, `IsReply`, `IsMultiPhoto`, `IsEmoticon`, `IsMention`
@@ -119,25 +120,27 @@ bot.Command("핑", func(c *mio.ChatContext) error { return c.Reply("퐁") })
 ```go
 c.Reply("이 방에", mio.WithThread(threadID))
 c.Reply("저 방에", mio.WithTarget("내 채팅방"))
-users, _ := c.GetMentions(mio.WithContext(ctx))
+users, _ := c.GetMentions()
+c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ```
 
 ### Channel
 
-- `Send(text, 옵션...)`, `SendMedia(input, 옵션...)`, `SendImage(source, 미디어 옵션...)`, `SendKakaoLink(appKey, origin, templateID, args, 옵션...)`
-- `MarkAsRead(옵션...)`, `Enter(옵션...)`, `GetInfo(옵션...)`, `GetMembers(옵션...)`, `GetMemberIDs(옵션...)`, `GetUser(id, 옵션...)`, `GetBot(옵션...)`, `GetMessage(id, 옵션...)`, `GetRecentChats(옵션...)`, `GetChatLog(sinceID, 옵션...)`, `GetThreadChats(threadID, 옵션...)`, `GetReadMembers(messageID, 옵션...)`, `GetUnreadMembers(messageID, 옵션...)`
+- `Send(ctx, text, 옵션...)`, `SendMedia(ctx, input, 옵션...)`, `SendImage(ctx, source, 미디어 옵션...)`, `SendKakaoLink(ctx, appKey, origin, templateID, args, 옵션...)`
+- `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID, 옵션...)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`
+- 방 종류는 `IsDirectChat()`·`IsMultiChat()`·`IsOpenChat()`·`IsTeamChat()`·`IsGroupChat()`처럼 `ctx` 없이 필드로 판별합니다.
 
 ### Client
 
-- `GetUser`, `GetUsers`, `GetChannel`, `GetAllChannels`, `GetMessage`
-- `RawQuery`, `Decrypt`, `GetCredential`, `GetAot`
+- `GetUser`, `GetUsers`, `GetChannel`, `GetAllChannels`, `GetMessage` — 모두 `ctx`가 첫 인자
+- `RawQuery`, `Decrypt`, `GetCredential`, `GetAot` — 모두 `ctx`가 첫 인자
 
 ### 오류
 
 주요 오류는 `arisa`와 루트 `mio` 양쪽에 센티널로 있고 `errors.Is`로 판별합니다.
 
 ```go
-ch, err := bot.GetChannel("내 채팅방")
+ch, err := bot.GetChannel(ctx, "내 채팅방")
 switch {
 case errors.Is(err, mio.ErrChannelNotFound):
 	log.Println("그런 방이 없습니다")
@@ -159,10 +162,10 @@ _ = ch
 
 ### KakaoLink
 
-`bot.KakaoLink(appKey, origin)`로 만들고 `Init()` 뒤 `Send(수신자, templateID, args, 옵션...)`로 보냅니다. `Channel.SendKakaoLink`는 방 이름을 수신자로 써서 두 단계를 한 번에 합니다. 수신자는 기본이 완전 일치입니다.
+`bot.KakaoLink(appKey, origin)`로 만들고 `Init(ctx)` 뒤 `Send(ctx, 수신자, templateID, args, 옵션...)`로 보냅니다. `Channel.SendKakaoLink`는 방 이름을 수신자로 써서 두 단계를 한 번에 합니다. 수신자는 기본이 완전 일치입니다.
 
 ```go
-err := kl.Send("내 채팅방", 12345, args,
+err := kl.Send(ctx, "내 채팅방", 12345, args,
 	mio.WithKakaoLinkSearchFrom(mio.KakaoLinkSearchChatRooms),
 	mio.WithKakaoLinkSearchRoomType(mio.KakaoLinkRoomMultiChat),
 )

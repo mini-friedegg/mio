@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.26</span>
+    <span class="hero-chip">v0.1.27</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -145,7 +145,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.26</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.27</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
@@ -188,13 +188,12 @@ func main() {
         <p>핸들러는 <code>func(*mio.ChatContext)</code> 또는 <code>func(*mio.ChatContext, *mio.Channel)</code>입니다. <code>bot.Start(ctx)</code>는 <code>ctx</code>가 취소될 때까지 블록합니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="옵션 options CallOption SendOption WithContext WithThread WithTarget WithMediaMode WithMessageID WithCount WithLimit context thread target">
-        <h2 id="options">옵션</h2>
-        <p>조회·전송 메서드는 마지막 인자로 옵션을 받습니다. <code>CallOption</code>은 조회·실행 쪽, <code>SendOption</code>은 전송 쪽이고, <code>WithContext(ctx)</code>가 반환하는 값은 두 인터페이스와 <code>KakaoLinkSendOption</code>을 모두 만족합니다. 그래서 <code>context</code> 하나만 넘길 때도 메서드마다 다른 이름을 쓸 필요가 없습니다.</p>
+      <section class="doc-sec" data-search data-keywords="옵션 options CallOption SendOption WithThread WithTarget WithMediaMode WithMessageID WithCount WithLimit context ChatContext WithContext thread target">
+        <h2 id="options">컨텍스트와 옵션</h2>
+        <p>조회·전송 메서드는 Go 표준대로 <code>context.Context</code>를 첫 번째 인자로 받습니다. <code>nil</code>을 넘겨도 <code>context.Background()</code>로 처리합니다. <code>ChatContext</code>는 핸들러에 전달되는 요청 스코프 객체라서 안에서 <code>c.Context()</code>를 쓰고, 다른 <code>ctx</code>를 쓰려면 <code>net/http</code>의 <code>Request.WithContext</code>처럼 <code>c.WithContext(ctx)</code>로 <code>ctx</code>만 바꾼 복사본을 만듭니다. 나머지 옵션은 <code>CallOption</code>(조회)·<code>SendOption</code>(전송)입니다.</p>
         <table>
           <thead><tr><th>옵션</th><th>받는 곳</th><th>설명</th></tr></thead>
           <tbody>
-            <tr><td><code>WithContext(ctx)</code></td><td><code>CallOption</code>·<code>SendOption</code></td><td>호출에 쓸 <code>context.Context</code></td></tr>
             <tr><td><code>WithThread(threadID)</code></td><td><code>CallOption</code>·<code>SendOption</code></td><td>스레드 ID (0이면 스레드 없이)</td></tr>
             <tr><td><code>WithTarget(방)</code></td><td><code>SendOption</code></td><td>받는 방을 이름·ID로 바꿈</td></tr>
             <tr><td><code>WithMediaMode(mode)</code></td><td><code>SendOption</code></td><td><code>MediaSingle</code>·<code>MediaMultiple</code></td></tr>
@@ -203,12 +202,14 @@ func main() {
             <tr><td><code>WithLimit(n)</code></td><td><code>CallOption</code></td><td><code>GetChatLog</code> 개수</td></tr>
           </tbody>
         </table>
-        <pre><code data-lang="go">c.Reply("안녕", mio.WithContext(ctx), mio.WithThread(threadID))
-c.Reply("다른 방", mio.WithTarget("내 채팅방"))
-ch.SendMedia("./a.png", mio.WithMediaMode(mio.MediaSingle))
-bot.GetChannel("내 채팅방", mio.WithContext(ctx))
-c.GetRecentChats(mio.WithCount(10))
-c.GetChatLog(0, mio.WithLimit(50))</code></pre>
+        <pre><code data-lang="go">ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+
+bot.Reply(ctx, "내 채팅방", "안녕")
+ch.Send(ctx, "안녕")
+c.Reply("이 방에", mio.WithThread(threadID))
+c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
+ch.GetRecentChats(ctx, mio.WithCount(10))</code></pre>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithMaxConcurrent WithPerRoomOrder WithDrainTimeout 동시성 동시실행 순서 Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
@@ -259,19 +260,19 @@ bot.Command("핑", func(c *mio.ChatContext) error {
         </table>
 
         <h3 id="bot-channels">방 찾기·보내기</h3>
-        <pre><code data-lang="go">ch, err := bot.GetChannel("내 채팅방") // 이름 또는 ID (int·int32·int64·string)
+        <pre><code data-lang="go">ch, err := bot.GetChannel(ctx, "내 채팅방") // 이름 또는 ID (int·int32·int64·string)
 if err != nil {
     log.Fatal(err) // errors.Is(err, mio.ErrChannelNotFound)로 판별
 }
-ch.Send("안녕하세요")
+ch.Send(ctx, "안녕하세요")
 
-bot.Reply("내 채팅방", "안녕하세요") // 핸들러 밖에서도
-bot.Reply(int64(123456789), "안녕하세요")
-bot.Reply("내 채팅방", "스레드로", mio.WithThread(threadID))</code></pre>
-        <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels</code>입니다. <code>context</code>·스레드·받는 방은 <code>WithContext</code>·<code>WithThread</code>·<code>WithTarget</code> 옵션으로 넘깁니다.</p>
+bot.Reply(ctx, "내 채팅방", "안녕하세요") // 핸들러 밖에서도
+bot.Reply(ctx, int64(123456789), "안녕하세요")
+bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code></pre>
+        <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels(ctx, 이름)</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels(ctx)</code>입니다. 스레드·받는 방은 <code>WithThread</code>·<code>WithTarget</code> 옵션으로 넘깁니다.</p>
 
         <h3 id="bot-lifecycle">시작과 종료</h3>
-        <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. <code>Use(mw)</code>로 핸들러 앞뒤에 미들웨어를 끼우고, 그 밖에 <code>Client()</code>, <code>GetAot(opts...)</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
+        <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. <code>Use(mw)</code>로 핸들러 앞뒤에 미들웨어를 끼우고, 그 밖에 <code>Client()</code>, <code>GetAot(ctx)</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
 
         <h3 id="bot-concurrency">동시성</h3>
         <p>핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 <code>WithMaxConcurrent</code>(기본 64) 안에서 유지됩니다. 수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣고, 같은 방(<code>channelID</code>)은 큐에서 하나씩 꺼내 순서대로 실행하며 다른 방은 병렬로 돕니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다.</p>
@@ -307,14 +308,14 @@ c.Reply("텍스트", mio.WithThread(threadID)) // 스레드
 c.Reply("텍스트", mio.WithTarget("내 채팅방")) // 다른 방
 c.ReplyMedia("./image.png")                 // 이미지·파일
 c.ReplyImageBytes("chart.png", png)</code></pre>
-        <p><code>context</code>는 <code>mio.WithContext(ctx)</code>로 넘기고, <code>c.Context()</code>는 핸들러에 전달된 컨텍스트입니다. 이름에 <code>*Context</code>·<code>*To</code>가 붙던 메서드는 옵션으로 통합됐습니다.</p>
+        <p><code>c.Context()</code>는 핸들러에 전달된 컨텍스트입니다. 다른 <code>ctx</code>로 같은 요청을 다루려면 <code>c.WithContext(ctx)</code>로 복사본을 만듭니다(<code>net/http</code>의 <code>Request.WithContext</code>와 같음). 이름에 <code>*Context</code>·<code>*To</code>가 붙던 메서드는 옵션으로 통합됐습니다.</p>
 
         <h3 id="chat-query">조회</h3>
         <pre><code data-lang="go">if src, _ := c.GetSource(); src != nil { // 답장이면 원본
     c.Reply("원문: " + src.Message)
 }
 prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
-        <p><code>GetThreadChats</code>(<code>WithThread</code>), <code>GetReadMembers</code>·<code>GetUnreadMembers</code>(<code>WithMessageID</code>), <code>GetMentions</code>, <code>GetProfileImageURL</code>도 있습니다. 읽음 처리는 <code>c.Channel.MarkAsRead()</code>입니다.</p>
+        <p><code>GetThreadChats</code>(<code>WithThread</code>), <code>GetReadMembers</code>·<code>GetUnreadMembers</code>(<code>WithMessageID</code>), <code>GetMentions</code>, <code>GetProfileImageURL</code>도 있습니다. 읽음 처리는 <code>c.Channel.MarkAsRead(c.Context())</code>입니다.</p>
         <pre><code data-lang="go">if c.IsMention() {                 // 멘션·전체 멘션이면
     users, _ := c.GetMentions()    // 멘션된 사람들
     for _, u := range users {
@@ -326,16 +327,16 @@ prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
       <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage SendKakaoLink WithThread WithTarget WithCount WithLimit MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
         <h2 id="channel">Channel</h2>
         <p>방 하나입니다. <code>Bot.GetChannel</code>·<code>Bot.GetChannels</code>·<code>Bot.GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
-        <pre><code data-lang="go">ch, err := bot.GetChannel(123456789)
+        <pre><code data-lang="go">ch, err := bot.GetChannel(ctx, 123456789)
 if err != nil {
     log.Fatal(err)
 }
 
-ch.Send("텍스트")
-ch.MarkAsRead()
+ch.Send(ctx, "텍스트")
+ch.MarkAsRead(ctx)
 
-recent, _ := ch.GetRecentChats(mio.WithCount(10))
-backlog, _ := ch.GetChatLog(0, mio.WithLimit(50)) // sinceID 이후 50개</code></pre>
+recent, _ := ch.GetRecentChats(ctx, mio.WithCount(10))
+backlog, _ := ch.GetChatLog(ctx, 0, mio.WithLimit(50)) // sinceID 이후 50개</code></pre>
         <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다.</p>
       </section>
 
@@ -403,20 +404,20 @@ bot.OnPanic(func(info *mio.PanicInfo) error {
       <section class="doc-sec" data-search data-keywords="KakaoLink 카카오링크 Init Send SendKakaoLink 템플릿 appKey origin WithKakaoLinkSearchExact WithKakaoLinkSearchFrom WithKakaoLinkSearchRoomType 수신자 검색 범위 방 종류">
         <h2 id="kakaolink">KakaoLink</h2>
         <pre><code data-lang="go">kl := bot.KakaoLink(appKey, "https://example.com")
-if err := kl.Init(); err != nil { // 카톡 세션 로그인
+if err := kl.Init(ctx); err != nil { // 카톡 세션 로그인
     log.Fatal(err)
 }
 
-err := kl.Send("내 채팅방", 12345, map[string]any{
+err := kl.Send(ctx, "내 채팅방", 12345, map[string]any{
     "title": "공지",
     "desc":  "공지 내용",
 })</code></pre>
         <p>수신자는 이름으로 찾고 기본은 완전 일치입니다. <code>Channel.SendKakaoLink</code>는 방 이름을 수신자로 써서 <code>Init</code>과 <code>Send</code>를 한 번에 합니다.</p>
-        <pre><code data-lang="go">err := kl.Send("내 채팅방", 12345, args,
+        <pre><code data-lang="go">err := kl.Send(ctx, "내 채팅방", 12345, args,
     mio.WithKakaoLinkSearchFrom(mio.KakaoLinkSearchChatRooms),
     mio.WithKakaoLinkSearchRoomType(mio.KakaoLinkRoomMultiChat),
 )</code></pre>
-        <p><code>Send</code>는 마지막 인자로 <code>KakaoLinkSendOption</code>을 받습니다. <code>WithContext(ctx)</code>도 그대로 넘길 수 있습니다. 기본값은 완전 일치, <code>KakaoLinkSearchAll</code>, <code>KakaoLinkRoomAll</code>입니다.</p>
+        <p><code>Send</code>는 마지막 인자로 <code>KakaoLinkSendOption</code>을 받습니다. 기본값은 완전 일치, <code>KakaoLinkSearchAll</code>, <code>KakaoLinkRoomAll</code>입니다.</p>
         <table>
           <thead><tr><th>옵션</th><th>설명</th></tr></thead>
           <tbody>
@@ -487,7 +488,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
             <tr><td><code>ErrKakaoLink*</code></td><td>KakaoLink 초기화·로그인·2FA·수신자·전송 실패</td></tr>
           </tbody>
         </table>
-        <pre><code data-lang="go">if _, err := bot.GetChannel("내 채팅방"); errors.Is(err, mio.ErrChannelNotFound) {
+        <pre><code data-lang="go">if _, err := bot.GetChannel(ctx, "내 채팅방"); errors.Is(err, mio.ErrChannelNotFound) {
     log.Println("방 이름을 확인하세요")
 }</code></pre>
         <p><code>GetChannel</code>과 <code>GetChannels</code> 모두 찾지 못하면 <code>ErrChannelNotFound</code>를 감싼 오류를 돌려줍니다.</p>
@@ -506,7 +507,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.26 · Apache-2.0</span>
+        <span>mio v0.1.27 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

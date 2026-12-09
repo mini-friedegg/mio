@@ -57,7 +57,6 @@ const (
 )
 
 type kakaoLinkSendConfig struct {
-	ctx            context.Context
 	searchExact    bool
 	searchFrom     KakaoLinkSearchFrom
 	searchRoomType KakaoLinkSearchRoomType
@@ -145,12 +144,11 @@ func (k *KakaoLink) resetSession() {
 	k.sessionMu.Unlock()
 }
 
-func (k *KakaoLink) Init(opts ...CallOption) error {
+func (k *KakaoLink) Init(ctx context.Context, opts ...CallOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
 	}
-	cfg := newCallConfig(opts)
-	ctx := cfg.context(nil)
+	ctx = orBackground(ctx)
 
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -164,7 +162,7 @@ func (k *KakaoLink) Init(opts ...CallOption) error {
 	return nil
 }
 
-func (k *KakaoLink) Send(receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
+func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
 	}
@@ -186,7 +184,7 @@ func (k *KakaoLink) Send(receiverName string, templateID int64, templateArgs map
 			opt.applyKakaoLinkSend(&cfg)
 		}
 	}
-	ctx := orBackground(cfg.ctx)
+	ctx = orBackground(ctx)
 	if strings.TrimSpace(receiverName) == "" {
 		return fmt.Errorf("%w: receiver name is empty", ErrKakaoLinkReceiverNotFound)
 	}
@@ -209,20 +207,20 @@ func (k *KakaoLink) Send(receiverName string, templateID int64, templateArgs map
 	return k.sendPicker(ctx, k.appKey, picker.ShortKey, picker.Checksum, picker.CSRFToken, receiver)
 }
 
-func (ch *Channel) SendKakaoLink(appKey, origin string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
+func (ch *Channel) SendKakaoLink(ctx context.Context, appKey, origin string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if ch == nil {
 		return ErrNilChannel
 	}
 	if ch.client == nil {
 		return ErrChannelNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), kakaoLinkTimeout)
+	ctx, cancel := context.WithTimeout(orBackground(ctx), kakaoLinkTimeout)
 	defer cancel()
 	k := ch.client.kakaoLink(appKey, origin)
-	if err := k.Init(WithContext(ctx)); err != nil {
+	if err := k.Init(ctx); err != nil {
 		return err
 	}
-	return k.Send(ch.Name, templateID, templateArgs, append(opts, WithContext(ctx))...)
+	return k.Send(ctx, ch.Name, templateID, templateArgs, opts...)
 }
 
 type kakaoLinkPickerData struct {
