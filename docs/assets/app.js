@@ -10,10 +10,7 @@
   function applyTheme(theme) {
     root.setAttribute('data-theme', theme);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0d1117' : '#ffffff');
-    document.querySelectorAll('[data-theme-icon]').forEach(function (el) {
-      el.style.display = el.getAttribute('data-theme-icon') === theme ? '' : 'none';
-    });
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#16181d' : '#16181d');
   }
   var stored = null;
   try { stored = localStorage.getItem(THEME_KEY); } catch (e) {}
@@ -32,7 +29,10 @@
   /* ---------- mobile nav ---------- */
   var menuBtn = document.getElementById('menuBtn');
   var scrim = document.querySelector('.scrim');
-  function closeNav() { body.classList.remove('nav-open'); if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false'); }
+  function closeNav() {
+    body.classList.remove('nav-open');
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+  }
   if (menuBtn) {
     menuBtn.addEventListener('click', function () {
       var open = body.classList.toggle('nav-open');
@@ -42,6 +42,34 @@
   if (scrim) scrim.addEventListener('click', closeNav);
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.addEventListener('click', closeNav);
+  });
+
+  /* ---------- navbar dropdowns ---------- */
+  var dds = Array.prototype.slice.call(document.querySelectorAll('.dd'));
+  function closeDds(except) {
+    dds.forEach(function (dd) {
+      if (dd === except) return;
+      dd.classList.remove('open');
+      var b = dd.querySelector('.dd-btn');
+      if (b) b.setAttribute('aria-expanded', 'false');
+    });
+  }
+  dds.forEach(function (dd) {
+    var btn = dd.querySelector('.dd-btn');
+    if (!btn) return;
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = dd.classList.toggle('open');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      closeDds(dd);
+    });
+  });
+  document.addEventListener('click', function () { closeDds(null); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDds(null); });
+  dds.forEach(function (dd) {
+    dd.querySelectorAll('.dd-menu a').forEach(function (a) {
+      a.addEventListener('click', function () { closeDds(null); });
+    });
   });
 
   /* ---------- syntax highlighting ---------- */
@@ -55,7 +83,7 @@
 
   function highlightGo(src) {
     var out = '', last = 0, m;
-    var re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|([A-Za-z_]\w*)/g;
+    var re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`[^`]*`|&quot;(?:\\.|[^&\\])*&quot;|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|([A-Za-z_]\w*)/g;
     while ((m = re.exec(src)) !== null) {
       out += esc(src.slice(last, m.index));
       if (m[1]) out += span('tok-com', m[1]);
@@ -90,12 +118,11 @@
 
   function highlightBash(src) {
     var out = '', last = 0, m;
-    var re = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|(^|\n)(\$\s)/g;
+    var re = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')/g;
     while ((m = re.exec(src)) !== null) {
       out += esc(src.slice(last, m.index));
       if (m[1]) out += span('tok-com', m[1]);
-      else if (m[2]) out += span('tok-str', m[2]);
-      else out += esc(m[3] || '') + span('tok-com', m[4]);
+      else out += span('tok-str', m[2]);
       last = m.index + m[0].length;
     }
     return out + esc(src.slice(last));
@@ -124,9 +151,6 @@
         btn.classList.add('done');
         setTimeout(function () { btn.textContent = '복사'; btn.classList.remove('done'); }, 1600);
       }
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(done, fallback);
-      } else { fallback(); }
       function fallback() {
         var ta = document.createElement('textarea');
         ta.value = text;
@@ -138,12 +162,25 @@
         try { document.execCommand('copy'); done(); } catch (e) { btn.textContent = '실패'; }
         document.body.removeChild(ta);
       }
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else { fallback(); }
     });
     pre.appendChild(btn);
   });
 
-  /* ---------- build "on this page" toc + scrollspy ---------- */
-  var headings = Array.prototype.slice.call(document.querySelectorAll('.content h2[id], .content h3[id]'));
+  /* ---------- anchors ---------- */
+  document.querySelectorAll('.doc h2[id], .doc h3[id]').forEach(function (h) {
+    var a = document.createElement('a');
+    a.className = 'anchor';
+    a.href = '#' + h.id;
+    a.setAttribute('aria-label', '이 섹션 링크');
+    a.textContent = '#';
+    h.appendChild(a);
+  });
+
+  /* ---------- on this page ---------- */
+  var headings = Array.prototype.slice.call(document.querySelectorAll('.doc h2[id], .doc h3[id]'));
   var toc = document.getElementById('tocNav');
   if (toc) {
     headings.forEach(function (h) {
@@ -156,7 +193,7 @@
   }
 
   var linkMap = {};
-  document.querySelectorAll('.sidebar .nav a[href^="#"]').forEach(function (a) {
+  document.querySelectorAll('.side-nav a[href^="#"]').forEach(function (a) {
     linkMap[a.getAttribute('href').slice(1)] = a;
   });
   var tocLinks = {};
@@ -168,8 +205,12 @@
   function setActive(id) {
     if (!id || id === currentId) return;
     currentId = id;
-    document.querySelectorAll('.nav a.active, .toc a.active').forEach(function (a) { a.classList.remove('active'); });
-    if (linkMap[id]) linkMap[id].classList.add('active');
+    document.querySelectorAll('.side-nav a.active, .toc a.active').forEach(function (a) { a.classList.remove('active'); });
+    if (linkMap[id]) {
+      linkMap[id].classList.add('active');
+      var group = linkMap[id].closest('details');
+      if (group) group.open = true;
+    }
     if (tocLinks[id]) tocLinks[id].classList.add('active');
   }
 
@@ -187,7 +228,7 @@
         });
         if (best) setActive(best);
       }
-    }, { rootMargin: '-70px 0px -70% 0px', threshold: 0 });
+    }, { rootMargin: '-72px 0px -70% 0px', threshold: 0 });
     headings.forEach(function (h) { io.observe(h); });
   }
   if (location.hash) setActive(location.hash.slice(1));
@@ -196,21 +237,17 @@
   /* ---------- search ---------- */
   var searchInput = document.getElementById('search');
   var searchStatus = document.getElementById('searchStatus');
-  var sections = Array.prototype.slice.call(document.querySelectorAll('.content section[data-search]'));
-  var navLinks = Array.prototype.slice.call(document.querySelectorAll('.sidebar .nav a'));
-  var navGroups = Array.prototype.slice.call(document.querySelectorAll('.sidebar .nav-group'));
+  var sections = Array.prototype.slice.call(document.querySelectorAll('.doc section[data-search]'));
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll('.side-nav a'));
+  var navGroups = Array.prototype.slice.call(document.querySelectorAll('.side-nav .nav-group'));
   var navEmpty = document.getElementById('navEmpty');
   var hero = document.querySelector('.hero');
+  var introCards = document.querySelector('.intro-cards');
 
   sections.forEach(function (sec) {
     sec._haystack = (sec.textContent + ' ' + (sec.getAttribute('data-keywords') || '')).toLowerCase();
   });
-  var linkHay = {};
-  navLinks.forEach(function (a) { linkHay[a.getAttribute('href')] = (a.textContent + ' ' + (a.getAttribute('data-keywords') || '')).toLowerCase(); });
-  navGroups.forEach(function (g) {
-    var id = g.getAttribute('data-group');
-    g._haystack = id ? (id + ' ').toLowerCase() : '';
-  });
+  navLinks.forEach(function (a) { a._haystack = a.textContent.toLowerCase(); });
 
   function runSearch(q) {
     q = q.trim().toLowerCase();
@@ -218,8 +255,12 @@
     if (!q) {
       sections.forEach(function (s) { s.style.display = ''; });
       navLinks.forEach(function (a) { a.classList.remove('hidden'); });
-      navGroups.forEach(function (g) { g.classList.remove('hidden'); });
+      navGroups.forEach(function (g) {
+        g.classList.remove('hidden');
+        g.querySelectorAll('details').forEach(function (d) { d.classList.remove('hidden'); });
+      });
       if (hero) hero.style.display = '';
+      if (introCards) introCards.style.display = '';
       if (navEmpty) navEmpty.classList.remove('show');
       if (searchStatus) { searchStatus.classList.remove('show'); searchStatus.textContent = ''; }
       return;
@@ -231,15 +272,15 @@
       if (hit) hits++;
     });
     navLinks.forEach(function (a) {
-      var href = a.getAttribute('href');
-      var hit = (linkHay[href] || '').indexOf(q) >= 0 || (a.getAttribute('data-keywords') || '').toLowerCase().indexOf(q) >= 0;
-      a.classList.toggle('hidden', !hit);
+      a.classList.toggle('hidden', a._haystack.indexOf(q) < 0);
     });
     navGroups.forEach(function (g) {
-      var any = g.querySelectorAll('.nav a:not(.hidden)').length > 0 || (g._haystack || '').indexOf(q) >= 0;
+      var any = g.querySelectorAll('a:not(.hidden)').length > 0;
       g.classList.toggle('hidden', !any);
+      if (any) g.open = true;
     });
     if (hero) hero.style.display = 'none';
+    if (introCards) introCards.style.display = 'none';
     if (navEmpty) navEmpty.classList.toggle('show', hits === 0);
     if (searchStatus) {
       searchStatus.classList.add('show');
@@ -257,8 +298,8 @@
     searchInput.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { searchInput.value = ''; runSearch(''); searchInput.blur(); }
       if (e.key === 'Enter') {
-        var first = document.querySelector('.content section[data-search]:not([style*="none"])');
-        if (first) { first.scrollIntoView({ block: 'start' }); }
+        var first = document.querySelector('.doc section[data-search]:not([style*="none"])');
+        if (first) first.scrollIntoView({ block: 'start' });
       }
     });
     document.addEventListener('keydown', function (e) {
@@ -270,16 +311,6 @@
       }
     });
   }
-
-  /* ---------- hint for section anchors ---------- */
-  document.querySelectorAll('.content h2[id], .content h3[id]').forEach(function (h) {
-    var a = document.createElement('a');
-    a.className = 'anchor';
-    a.href = '#' + h.id;
-    a.setAttribute('aria-label', '이 섹션 링크');
-    a.textContent = '#';
-    h.appendChild(a);
-  });
 
   /* ---------- back to top ---------- */
   var toTop = document.querySelector('.to-top');
