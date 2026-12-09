@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v0.1.27
+현재 버전: v0.1.28
 
 ## 설치
 
