@@ -10,7 +10,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 go get github.com/mini-friedegg/mio
 ```
 
-Go 1.26 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다. JSON은 `encoding/json/v2`를 쓰므로 빌드할 때 `GOEXPERIMENT=jsonv2`를 켭니다.
+Go 1.27 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 `type Target interface{ ~int64 | ~string }` 제약을 씁니다. JSON은 `encoding/json/v2`를 쓰므로 빌드할 때 `GOEXPERIMENT=jsonv2`를 켭니다.
 
 ```sh
 GOEXPERIMENT=jsonv2 go build ./...
@@ -58,20 +58,20 @@ func main() {
 
 - `On("chat" | "feed", handler)` — 이벤트 핸들러 등록 (`func(c)` 또는 `func(c, channel)`)
 - `Start(ctx)` / `Close()` — 수신 시작과 종료
-- `GetChannel(이름·ID)`, `GetChannels`, `GetAllChannels`
-- `Reply`, `ReplyToID`, `ReplyToRoom`, `ReplyMarkdown`, `ReplyRawMarkdown`
+- `GetChannel(이름·ID)`, `GetChannels(이름·ID)`, `GetAllChannels`
+- `Reply(방, 본문, threadID...)`, `ReplyMarkdown(방, 본문)`, `ReplyRawMarkdown(방, 본문, richText)`
 - `Client()`, `GetAot()`, `KakaoLink()`
 
 ### ChatContext
 
 - 필드: `ID`, `ThreadID`, `Channel`, `User`, `Message`, `Command`, `Param`, `Args`, `Attachment`, `Raw`
-- 응답: `Reply`, `ReplyMarkdown`, `ReplyRawMarkdown`, `ReplyMedia`, `ReplyImage`
+- 응답: `Reply(본문, threadID...)`, `ReplyTo(방, 본문, threadID...)`, `ReplyMarkdown(본문)`, `ReplyMarkdownTo(방, 본문)`, `ReplyRawMarkdown(본문, richText)`, `ReplyRawMarkdownTo(방, 본문, richText)`, `ReplyMedia`, `ReplyImage`
 - 조회: `GetSource`, `GetPrevChat`, `GetNextChat`, `GetThreadChats`, `GetReadMembers`, `GetUnreadMembers`, `GetMentions`, `GetProfileImageURL`
 - 판별: `IsNormal`, `IsPhoto`, `IsVideo`, `IsAudio`, `IsFile`, `IsReply`, `IsMultiPhoto`, `IsEmoticon`, `IsMention`
 
 ### Channel
 
-- `Send`, `SendMedia`, `SendImage`, `Reply`, `ReplyTo`, `MarkAsRead`, `Enter`
+- `Send`, `SendMedia`, `SendImage`, `Reply(본문, threadID...)`, `ReplyTo(방, 본문, threadID...)`, `MarkAsRead`, `Enter`
 - `GetInfo`, `GetMembers`, `GetMemberIDs`, `GetUser`, `GetRecentChats`, `GetChatLog`
 
 ### Client
@@ -87,12 +87,12 @@ func main() {
 c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 
 rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
-c.ReplyRawMarkdown("내 채팅방", "굵게 기울임", rich)
+c.ReplyRawMarkdown("굵게 기울임", rich)
 ```
 
 두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다.
 
-`Bot`에서는 첫 인자가 방(`target`)이고, `ChatContext`에서는 `ReplyMarkdown(본문)`·`ReplyRawMarkdown(본문, richText)`처럼 방을 생략하거나 `(방, 본문)`·`(방, 본문, richText)`로 방을 지정합니다.
+`ChatContext`는 현재 방으로 `ReplyMarkdown(본문)`·`ReplyRawMarkdown(본문, richText)`, 다른 방으로는 `ReplyMarkdownTo(방, 본문)`·`ReplyRawMarkdownTo(방, 본문, richText)`입니다. `Bot`은 첫 인자가 방이고 `ReplyMarkdown(방, 본문)`·`ReplyRawMarkdown(방, 본문, richText)`입니다. 방은 방 이름(`string`)이나 방 ID(`int64`)를 그대로 넘깁니다.
 
 ### 피드
 

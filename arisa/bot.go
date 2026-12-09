@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"reflect"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,49 +156,53 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 
 func (b *Bot) Client() *Client { return b.client }
 
-func (b *Bot) GetChannel(target any) *Channel {
+func (b *Bot) GetChannel[T Target](target T) *Channel {
+	if b == nil {
+		return &Channel{lookupErr: errNoClient}
+	}
 	return resolveChannel(b.client, b, target)
 }
 
-func (b *Bot) GetChannels(target any) []*Channel {
+func (b *Bot) GetChannels[T Target](target T) []*Channel {
+	if b == nil {
+		return []*Channel{{lookupErr: errNoClient}}
+	}
 	return resolveChannels(b.client, b, target)
 }
 
-func (b *Bot) Reply(target any, message any) error {
-	return replyTo(b.client, b, target, message)
-}
-
-func (b *Bot) ReplyToID(chatID int64, message any) error {
-	if chatID == 0 {
-		return errInvalidChannelID
+func (b *Bot) Reply[T Target](target T, text string, threadID ...int64) error {
+	if b == nil || b.client == nil {
+		return errNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
-	defer cancel()
-	return replyToTarget(ctx, b.client, b, chatID, message, 0)
+	return replyToTarget(nil, b.client, b, target, text, firstThreadID(threadID))
 }
 
-func (b *Bot) ReplyToRoom(roomName string, message any) error {
-	if strings.TrimSpace(roomName) == "" {
-		return fmt.Errorf("arisa: room name is empty")
+func (b *Bot) ReplyMarkdown[T Target](target T, text string) error {
+	if b == nil || b.client == nil {
+		return errNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
-	defer cancel()
-	return replyToTarget(ctx, b.client, b, roomName, message, 0)
+	return markdownToTarget(b.client, b, target, text)
 }
 
-func replyTo(c *Client, b *Bot, target any, message any) error {
+func (b *Bot) ReplyRawMarkdown[T Target](target T, text string, rich RichText) error {
+	if b == nil || b.client == nil {
+		return errNoClient
+	}
+	return rawMarkdownToTarget(b.client, b, target, text, rich)
+}
+
+func replyToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string, threadID int64) error {
+	if c == nil {
+		return errNoClient
+	}
 	ch := resolveChannel(c, b, target)
 	if err := ch.Err(); err != nil {
 		return err
 	}
-	text, err := replyMessageText(message)
-	if err != nil {
-		return err
-	}
-	return ch.Send(text)
+	return replyToChannel(ctx, c, ch.ID, text, threadID)
 }
 
-func resolveChannel(c *Client, b *Bot, target any) *Channel {
+func resolveChannel[T Target](c *Client, b *Bot, target T) *Channel {
 	if c == nil {
 		return &Channel{bot: b, lookupErr: errNoClient}
 	}
@@ -215,63 +221,46 @@ func resolveChannel(c *Client, b *Bot, target any) *Channel {
 	return &Channel{client: c, bot: b, ID: id}
 }
 
-func resolveChannels(c *Client, b *Bot, target any) []*Channel {
+func resolveChannels[T Target](c *Client, b *Bot, target T) []*Channel {
 	if c == nil {
 		return []*Channel{{bot: b, lookupErr: errNoClient}}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
 	defer cancel()
 
-	if name, ok := target.(string); ok {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return []*Channel{{client: c, bot: b, lookupErr: errEmptyTarget}}
+	value := reflect.ValueOf(target)
+	if value.Kind() == reflect.Int64 {
+		id := value.Int()
+		if id == 0 {
+			return []*Channel{{client: c, bot: b, lookupErr: errInvalidChannelID}}
 		}
-		ids, err := findChannelIDsByName(ctx, c, name)
-		if err != nil {
-			return []*Channel{{client: c, bot: b, lookupErr: err}}
-		}
-		return channelsByIDs(ctx, c, b, ids)
+		return channelsByIDs(ctx, c, b, []int64{id})
 	}
-	id, ok := numericID(target)
-	if !ok {
-		return []*Channel{{client: c, bot: b, lookupErr: fmt.Errorf("arisa: unsupported channel target type %T", target)}}
+	name := strings.TrimSpace(value.String())
+	if name == "" {
+		return []*Channel{{client: c, bot: b, lookupErr: errEmptyTarget}}
 	}
-	if id == 0 {
-		return []*Channel{{client: c, bot: b, lookupErr: errInvalidChannelID}}
+	ids, err := findChannelIDsByName(ctx, c, name)
+	if err != nil {
+		return []*Channel{{client: c, bot: b, lookupErr: err}}
 	}
-	return channelsByIDs(ctx, c, b, []int64{id})
+	return channelsByIDs(ctx, c, b, ids)
 }
 
-func channelIDFor(ctx context.Context, c *Client, target any) (int64, error) {
-	if id, ok := numericID(target); ok {
+func channelIDFor[T Target](ctx context.Context, c *Client, target T) (int64, error) {
+	value := reflect.ValueOf(target)
+	if value.Kind() == reflect.Int64 {
+		id := value.Int()
 		if id == 0 {
 			return 0, errInvalidChannelID
 		}
 		return id, nil
 	}
-	name, ok := target.(string)
-	if !ok {
-		return 0, fmt.Errorf("arisa: unsupported channel target type %T", target)
-	}
-	if name = strings.TrimSpace(name); name == "" {
+	name := strings.TrimSpace(value.String())
+	if name == "" {
 		return 0, errEmptyTarget
 	}
 	return findChannelIDByName(ctx, c, name)
-}
-
-func numericID(target any) (int64, bool) {
-	switch v := target.(type) {
-	case int64:
-		return v, true
-	case int:
-		return int64(v), true
-	case int32:
-		return int64(v), true
-	case uint64:
-		return int64(v), true
-	}
-	return 0, false
 }
 
 func channelsByIDs(ctx context.Context, c *Client, b *Bot, ids []int64) []*Channel {
@@ -613,6 +602,8 @@ func (b *Bot) refreshWatermark(ctx context.Context) {
 }
 
 func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
+	defer b.recoverPanic("message handler")
+
 	if b.ignoreMine && m.Author != nil && m.Author.IsMine {
 		return
 	}
@@ -632,10 +623,21 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	}
 }
 
+func (b *Bot) recoverPanic(where string) {
+	if r := recover(); r != nil {
+		b.logf("[go-arisa] panic in %s: %v\n%s", where, r, debug.Stack())
+	}
+}
+
+func (b *Bot) runHandler(h Handler, c *ChatContext) (err error) {
+	defer b.recoverPanic("chat handler")
+	return h(c)
+}
+
 func (b *Bot) handle() Handler {
 	core := func(c *ChatContext) error {
 		for _, h := range b.chatHandlers {
-			if err := h(c); err != nil {
+			if err := b.runHandler(h, c); err != nil {
 				b.logf("[go-arisa] chat handler error: %v", err)
 			}
 		}
@@ -651,7 +653,7 @@ func (b *Bot) handle() Handler {
 		if cmd.cooldown > 0 && !b.allowCooldown(c, cmd) {
 			return nil
 		}
-		return cmd.handler(c)
+		return b.runHandler(cmd.handler, c)
 	}
 
 	next := core

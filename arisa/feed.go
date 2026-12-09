@@ -112,10 +112,15 @@ func adaptHandler[H ~func(*T) error, T any](event string, handler any) H {
 
 func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, ev *T) {
 	for _, h := range handlers {
-		if err := h(ev); err != nil {
+		if err := callFeedHandler(b, event, h, ev); err != nil {
 			b.logf("[go-arisa] %s handler error: %v", event, err)
 		}
 	}
+}
+
+func callFeedHandler[H ~func(*T) error, T any](b *Bot, event string, h H, ev *T) (err error) {
+	defer b.recoverPanic(event + " handler")
+	return h(ev)
 }
 
 func (b *Bot) OnDelete(handler any) *Bot {
@@ -161,6 +166,8 @@ func (b *Bot) OnRevised(handler any) *Bot {
 }
 
 func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
+	defer b.recoverPanic("feed handler")
+
 	if feed == nil {
 		return
 	}
@@ -169,7 +176,7 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 	}
 
 	for _, h := range b.feedHandlers {
-		if err := h(feed); err != nil {
+		if err := callFeedHandler(b, "feed", h, feed); err != nil {
 			b.logf("[go-arisa] feed handler error (%s): %v", feed.Type, err)
 		}
 	}

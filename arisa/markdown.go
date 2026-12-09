@@ -281,70 +281,69 @@ func isWordRune(r rune) bool {
 
 const defaultAdbPath = "adb"
 
-func (b *Bot) ReplyMarkdown(target any, message any) error {
-	if b == nil || b.client == nil {
-		return errNoClient
-	}
-	return markdownToTarget(b.client, b, target, message)
-}
-
-func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
+func (c *ChatContext) ReplyMarkdown(text string) error {
 	if c == nil {
 		return errNilChannel
 	}
-	return replyMarkdown(c.client, c.bot, c.ChannelID(), first, rest...)
+	return sendMarkdown(c.ChannelID(), text)
 }
 
-func (b *Bot) ReplyRawMarkdown(target any, text string, richText any) error {
-	if b == nil || b.client == nil {
-		return errNoClient
-	}
-	return rawMarkdownToTarget(b.client, b, target, text, richText)
-}
-
-func (c *ChatContext) ReplyRawMarkdown(first any, rest ...any) error {
+func (c *ChatContext) ReplyMarkdownTo[T Target](target T, text string) error {
 	if c == nil {
 		return errNilChannel
 	}
-	switch len(rest) {
-	case 1:
-		return rawMarkdownToTarget(c.client, c.bot, c.ChannelID(), first, rest[0])
-	case 2:
-		if first == nil {
-			first = c.ChannelID()
-		}
-		if !isReplyTarget(first) {
-			return fmt.Errorf("arisa: unsupported reply target type %T", first)
-		}
-		return rawMarkdownToTarget(c.client, c.bot, first, rest[0], rest[1])
-	default:
-		return fmt.Errorf("arisa: ReplyRawMarkdown accepts (text, richText) or (target, text, richText), got %d arguments", len(rest)+1)
-	}
+	return markdownToTarget(c.client, c.bot, target, text)
 }
 
-func rawMarkdownToTarget(c *Client, b *Bot, target any, text any, richText any) error {
+func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText) error {
+	if c == nil {
+		return errNilChannel
+	}
+	return sendRawMarkdown(c.ChannelID(), text, rich)
+}
+
+func (c *ChatContext) ReplyRawMarkdownTo[T Target](target T, text string, rich RichText) error {
+	if c == nil {
+		return errNilChannel
+	}
+	return rawMarkdownToTarget(c.client, c.bot, target, text, rich)
+}
+
+func markdownToTarget[T Target](c *Client, b *Bot, target T, text string) error {
 	if c == nil {
 		return errNoClient
-	}
-	body, err := replyMessageText(text)
-	if err != nil {
-		return err
 	}
 	ch := resolveChannel(c, b, target)
 	if err := ch.Err(); err != nil {
 		return err
 	}
-	return sendRawMarkdown(ch.ID, body, richText)
+	return sendMarkdown(ch.ID, text)
 }
 
-func sendRawMarkdown(channelID int64, text string, richText any) error {
+func rawMarkdownToTarget[T Target](c *Client, b *Bot, target T, text string, rich RichText) error {
+	if c == nil {
+		return errNoClient
+	}
+	ch := resolveChannel(c, b, target)
+	if err := ch.Err(); err != nil {
+		return err
+	}
+	return sendRawMarkdown(ch.ID, text, rich)
+}
+
+func sendMarkdown(channelID int64, markdown string) error {
+	parsed := parseMarkdown(markdown)
+	return sendRawMarkdown(channelID, parsed.text, parsed.richText)
+}
+
+func sendRawMarkdown(channelID int64, text string, rich RichText) error {
 	if channelID <= 0 {
 		return errInvalidChannelID
 	}
 	if strings.TrimSpace(text) == "" {
 		return errors.New("arisa: markdown message is empty")
 	}
-	attachment, err := richTextJSON(richText)
+	attachment, err := richTextJSON(rich)
 	if err != nil {
 		return err
 	}
@@ -355,34 +354,10 @@ func sendRawMarkdown(channelID int64, text string, richText any) error {
 	return runAdbIntent(path, serial, channelID, text, attachment)
 }
 
-func richTextJSON(richText any) (string, error) {
-	var attachment Attachment
-	switch v := richText.(type) {
-	case nil:
-		return "", nil
-	case RichText:
-		attachment = v.attachment()
-	case *RichText:
-		if v == nil {
-			return "", nil
-		}
-		attachment = v.attachment()
-	case Attachment:
-		attachment = v
-	case map[string]any:
-		attachment = v
-	default:
-		return "", fmt.Errorf("arisa: unsupported rich text type %T", richText)
-	}
-	return attachmentJSON(attachment)
-}
-
-func attachmentJSON(attachment Attachment) (string, error) {
+func richTextJSON(rich RichText) (string, error) {
+	attachment := rich.attachment()
 	if len(attachment) == 0 {
 		return "", nil
-	}
-	if _, ok := attachment["richText"]; !ok {
-		attachment = Attachment{"richText": attachment}
 	}
 	var buf bytes.Buffer
 	enc := newJSONEncoder(&buf, "")
@@ -390,51 +365,6 @@ func attachmentJSON(attachment Attachment) (string, error) {
 		return "", fmt.Errorf("arisa: encode attachment: %w", err)
 	}
 	return strings.TrimRight(buf.String(), "\n"), nil
-}
-
-func replyMarkdown(c *Client, b *Bot, channelID int64, first any, rest ...any) error {
-	switch len(rest) {
-	case 0:
-		return markdownToChannel(channelID, first)
-	case 1:
-		if !isReplyTarget(first) {
-			return fmt.Errorf("arisa: unsupported reply target type %T", first)
-		}
-		return markdownToTarget(c, b, first, rest[0])
-	default:
-		return fmt.Errorf("arisa: ReplyMarkdown accepts (message) or (target, message), got %d arguments", len(rest)+1)
-	}
-}
-
-func markdownToChannel(channelID int64, message any) error {
-	if channelID == 0 {
-		return fmt.Errorf("arisa: reply channel id is 0")
-	}
-	text, err := replyMessageText(message)
-	if err != nil {
-		return err
-	}
-	return sendMarkdown(channelID, text)
-}
-
-func markdownToTarget(c *Client, b *Bot, target any, message any) error {
-	if c == nil {
-		return errNoClient
-	}
-	text, err := replyMessageText(message)
-	if err != nil {
-		return err
-	}
-	ch := resolveChannel(c, b, target)
-	if err := ch.Err(); err != nil {
-		return err
-	}
-	return sendMarkdown(ch.ID, text)
-}
-
-func sendMarkdown(channelID int64, markdown string) error {
-	parsed := parseMarkdown(markdown)
-	return sendRawMarkdown(channelID, parsed.text, parsed.richText)
 }
 
 func adbTarget() (string, string, error) {

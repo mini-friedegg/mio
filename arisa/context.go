@@ -117,28 +117,37 @@ func (c *ChatContext) ChannelID() int64 {
 	return c.Channel.ID
 }
 
-func (c *ChatContext) Reply(first any, rest ...any) error {
-	var channelID int64
-	if c.Channel != nil {
-		channelID = c.Channel.ID
+func (c *ChatContext) Reply(text string, threadID ...int64) error {
+	if c == nil {
+		return errNilChannel
 	}
-	return replyToDefault(c.Context(), c.client, c.bot, channelID, c.ThreadID, first, rest...)
+	tid := c.ThreadID
+	if len(threadID) > 0 {
+		tid = threadID[0]
+	}
+	return replyToChannel(c.Context(), c.client, c.ChannelID(), text, tid)
 }
 
-func (c *ChatContext) ReplyTo(target any, message any) error {
-	return replyTo(c.client, c.bot, target, message)
+func (c *ChatContext) ReplyTo[T Target](target T, text string, threadID ...int64) error {
+	if c == nil {
+		return errNilChannel
+	}
+	return replyToTarget(c.Context(), c.client, c.bot, target, text, firstThreadID(threadID))
 }
 
-func (c *ChatContext) ReplyMedia(input any, mode ...MediaMode) error {
-	files, err := normalizeMediaInput(input)
+func (c *ChatContext) ReplyMedia[M MediaInput](input M, mode ...MediaMode) error {
+	if c == nil {
+		return errNilChannel
+	}
+	files, err := normalizeMedia(input)
 	if err != nil {
 		return err
 	}
-	return sendMediaFiles(c.Context(), c.client, c.Channel.ID, files, mode...)
+	return sendMediaFiles(c.Context(), c.client, c.ChannelID(), files, mode...)
 }
 
-func normalizeMediaInput(input any) ([]MediaFile, error) {
-	switch v := input.(type) {
+func normalizeMedia[M MediaInput](input M) ([]MediaFile, error) {
+	switch v := any(input).(type) {
 	case []MediaFile:
 		return v, nil
 	case MediaFile:
@@ -161,9 +170,8 @@ func normalizeMediaInput(input any) ([]MediaFile, error) {
 		return files, nil
 	case []byte:
 		return []MediaFile{PrepareMediaBytes(v)}, nil
-	default:
-		return nil, fmt.Errorf("arisa: unsupported media input type %T", input)
 	}
+	return nil, fmt.Errorf("arisa: unsupported media input")
 }
 
 func (c *ChatContext) ReplyImage(source string, opts ...MediaOption) error {

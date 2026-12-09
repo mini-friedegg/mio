@@ -26,6 +26,14 @@ const (
 	MediaMultiple MediaMode = MediaMode(arisav1.MediaMode_MEDIA_MODE_MULTIPLE)
 )
 
+type Target interface {
+	~int64 | ~string
+}
+
+type MediaInput interface {
+	string | []byte | []string | MediaFile | []MediaFile
+}
+
 type MediaFile struct {
 	Name string
 	MIME string
@@ -143,27 +151,10 @@ type Revision struct {
 
 type Attachment map[string]any
 
-func (a Attachment) ToJSON(indent ...any) string {
+func (a Attachment) ToJSON(indent ...string) string {
 	step := "  "
 	if len(indent) > 0 {
-		switch v := indent[0].(type) {
-		case bool:
-			if !v {
-				step = ""
-			}
-		case int:
-			step = attachmentIndent(v)
-		case int32:
-			step = attachmentIndent(int(v))
-		case int64:
-			step = attachmentIndent(int(v))
-		case float64:
-			step = attachmentIndent(int(v))
-		case string:
-			step = v
-		case nil:
-			step = ""
-		}
+		step = indent[0]
 	}
 	if len(a) == 0 {
 		return "{}"
@@ -174,13 +165,6 @@ func (a Attachment) ToJSON(indent ...any) string {
 		return "{}"
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func attachmentIndent(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	return strings.Repeat(" ", n)
 }
 
 type MessageEvent struct {

@@ -72,7 +72,7 @@ func (ch *Channel) IsTeamChat() bool {
 
 func (ch *Channel) IsGroupChat() bool { return ch.IsMultiChat() || ch.IsTeamChat() }
 
-func (ch *Channel) Reply(first any, rest ...any) error {
+func (ch *Channel) Reply(text string, threadID ...int64) error {
 	if ch == nil {
 		return errNilChannel
 	}
@@ -82,14 +82,14 @@ func (ch *Channel) Reply(first any, rest ...any) error {
 	}
 	ctx, cancel := ch.callCtx()
 	defer cancel()
-	return replyToDefault(ctx, c, ch.bot, ch.ID, 0, first, rest...)
+	return replyToChannel(ctx, c, ch.ID, text, firstThreadID(threadID))
 }
 
-func (ch *Channel) ReplyTo(target any, message any) error {
+func (ch *Channel) ReplyTo[T Target](target T, text string, threadID ...int64) error {
 	if ch == nil {
 		return errNilChannel
 	}
-	return replyTo(ch.client, ch.bot, target, message)
+	return replyToTarget(nil, ch.client, ch.bot, target, text, firstThreadID(threadID))
 }
 
 func (ch *Channel) Send(message string, threadID ...int64) error {
@@ -98,8 +98,8 @@ func (ch *Channel) Send(message string, threadID ...int64) error {
 	})
 }
 
-func (ch *Channel) SendMedia(input any, mode ...MediaMode) error {
-	files, err := normalizeMediaInput(input)
+func (ch *Channel) SendMedia[M MediaInput](input M, mode ...MediaMode) error {
+	files, err := normalizeMedia(input)
 	if err != nil {
 		return err
 	}
