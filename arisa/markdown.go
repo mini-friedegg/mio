@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -31,12 +32,26 @@ func formatMarkdown(markdown string) (string, Attachment) {
 	bold := rangeSet{}
 	italic := rangeSet{}
 	strike := rangeSet{}
-	for index, line := range lines {
-		if index > 0 {
+	started := false
+	fence := false
+	emit := func() {
+		if started {
 			writer.writeRune('\n')
 		}
-		heading := false
+		started = true
+	}
+	for _, line := range lines {
 		trimmed := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(trimmed, "```") {
+			fence = !fence
+			continue
+		}
+		emit()
+		if fence {
+			writeLiteral(writer, line)
+			continue
+		}
+		heading := false
 		indent := line[:len(line)-len(trimmed)]
 		if level := headingLevel(trimmed); level > 0 {
 			line = strings.TrimLeft(trimmed[level:], " ")
@@ -77,12 +92,24 @@ func (r *rangeSet) add(start, length int) {
 	if length <= 0 {
 		return
 	}
+	end := start + length
+	merged := make([][2]int, 0, len(*r)+1)
 	for _, item := range *r {
-		if item[0] <= start+length && start <= item[0]+item[1] {
-			return
+		itemEnd := item[0] + item[1]
+		if itemEnd < start || end < item[0] {
+			merged = append(merged, item)
+			continue
+		}
+		if item[0] < start {
+			start = item[0]
+		}
+		if itemEnd > end {
+			end = itemEnd
 		}
 	}
-	*r = append(*r, [2]int{start, length})
+	merged = append(merged, [2]int{start, end - start})
+	sort.Slice(merged, func(i, j int) bool { return merged[i][0] < merged[j][0] })
+	*r = merged
 }
 
 func (r rangeSet) value() [][2]int {
@@ -106,6 +133,12 @@ func (w *markdownWriter) writeRune(r rune) {
 	w.pos += utf16.RuneLen(r)
 }
 
+func writeLiteral(w *markdownWriter, text string) {
+	for _, r := range text {
+		w.writeRune(r)
+	}
+}
+
 func headingLevel(line string) int {
 	level := 0
 	for level < len(line) && line[level] == '#' {
@@ -123,13 +156,22 @@ func headingLevel(line string) int {
 func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet) {
 	for i := 0; i < len(line); {
 		rest := line[i:]
-		if strings.HasPrefix(rest, "**") || strings.HasPrefix(rest, "__") {
-			marker := rest[:2]
-			if end := strings.Index(rest[2:], marker); end > 0 {
+		if strings.HasPrefix(rest, "***") || strings.HasPrefix(rest, "___") {
+			if body, width, ok := emphasisBody(rest[3:], rest[:3]); ok {
 				start := w.pos
-				parseInline(w, rest[2:2+end], bold, italic, strike)
+				parseInline(w, body, bold, italic, strike)
 				bold.add(start, w.pos-start)
-				i += 2 + end + 2
+				italic.add(start, w.pos-start)
+				i += 3 + width
+				continue
+			}
+		}
+		if strings.HasPrefix(rest, "**") || strings.HasPrefix(rest, "__") {
+			if body, width, ok := emphasisBody(rest[2:], rest[:2]); ok {
+				start := w.pos
+				parseInline(w, body, bold, italic, strike)
+				bold.add(start, w.pos-start)
+				i += 2 + width
 				continue
 			}
 		}
@@ -144,37 +186,24 @@ func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet)
 		}
 		if strings.HasPrefix(rest, "`") {
 			if end := strings.Index(rest[1:], "`"); end > 0 {
-				parseInline(w, rest[1:1+end], bold, italic, strike)
+				writeLiteral(w, rest[1:1+end])
 				i += 1 + end + 1
 				continue
 			}
 		}
 		r, size := utf8.DecodeRuneInString(rest)
 		if r == '*' || r == '_' {
-			if r == '_' {
-				previous := byte(0)
-				if i > 0 {
-					previous = line[i-1]
-				}
-				next := byte(0)
-				if i+1 < len(line) {
-					next = line[i+1]
-				}
-				if isWordByte(previous) || isWordByte(next) {
-					w.writeRune(r)
-					i += size
-					continue
-				}
+			if r == '_' && intrawordUnderscore(line, i, size) {
+				w.writeRune(r)
+				i += size
+				continue
 			}
-			if end := strings.Index(rest[1:], string(r)); end > 0 {
-				inner := rest[1 : 1+end]
-				if strings.TrimSpace(inner) != "" {
-					start := w.pos
-					parseInline(w, inner, bold, italic, strike)
-					italic.add(start, w.pos-start)
-					i += 1 + end + 1
-					continue
-				}
+			if body, width, ok := emphasisBody(rest[size:], string(r)); ok {
+				start := w.pos
+				parseInline(w, body, bold, italic, strike)
+				italic.add(start, w.pos-start)
+				i += size + width
+				continue
 			}
 		}
 		w.writeRune(r)
@@ -182,11 +211,51 @@ func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet)
 	}
 }
 
-func isWordByte(value byte) bool {
-	if value == 0 {
-		return false
+func emphasisBody(rest, marker string) (string, int, bool) {
+	if rest == "" || isMarkdownSpace(rest[0]) {
+		return "", 0, false
 	}
-	r := rune(value)
+	end := findCloser(rest, marker)
+	if end <= 0 {
+		return "", 0, false
+	}
+	return rest[:end], end + len(marker), true
+}
+
+func findCloser(text, marker string) int {
+	for offset := 0; offset < len(text); {
+		index := strings.Index(text[offset:], marker)
+		if index < 0 {
+			return -1
+		}
+		pos := offset + index
+		if pos > 0 && !isMarkdownSpace(text[pos-1]) {
+			return pos
+		}
+		offset = pos + len(marker)
+	}
+	return -1
+}
+
+func isMarkdownSpace(value byte) bool {
+	return value == ' ' || value == '\t'
+}
+
+func intrawordUnderscore(line string, index, size int) bool {
+	previousWord := false
+	if index > 0 {
+		previous, _ := utf8.DecodeLastRuneInString(line[:index])
+		previousWord = isWordRune(previous)
+	}
+	nextWord := false
+	if index+size < len(line) {
+		next, _ := utf8.DecodeRuneInString(line[index+size:])
+		nextWord = isWordRune(next)
+	}
+	return previousWord && nextWord
+}
+
+func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
