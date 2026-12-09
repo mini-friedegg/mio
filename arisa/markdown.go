@@ -192,7 +192,7 @@ func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet)
 			}
 		}
 		r, size := utf8.DecodeRuneInString(rest)
-		if r == '*' || r == '_' {
+		if (r == '*' || r == '_') && !strings.HasPrefix(rest[size:], string(r)) {
 			if r == '_' && intrawordUnderscore(line, i, size) {
 				w.writeRune(r)
 				i += size
@@ -229,7 +229,7 @@ func findCloser(text, marker string) int {
 			return -1
 		}
 		pos := offset + index
-		if pos > 0 && !isMarkdownSpace(text[pos-1]) {
+		if pos > 0 && !isMarkdownSpace(text[pos-1]) && text[pos-1] != marker[0] {
 			return pos
 		}
 		offset = pos + len(marker)
