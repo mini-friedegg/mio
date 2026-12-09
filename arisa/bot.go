@@ -84,15 +84,6 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 	}
 }
 
-func WithSeenLimit(n int) BotOption {
-	return func(b *Bot) error {
-		if n > 0 {
-			b.seenLimit = n
-		}
-		return nil
-	}
-}
-
 func WithLogger(l *log.Logger) BotOption {
 	return func(b *Bot) error {
 		b.logger = l

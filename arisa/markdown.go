@@ -184,13 +184,6 @@ func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet)
 				continue
 			}
 		}
-		if strings.HasPrefix(rest, "`") {
-			if end := strings.Index(rest[1:], "`"); end > 0 {
-				writeLiteral(w, rest[1:1+end])
-				i += 1 + end + 1
-				continue
-			}
-		}
 		r, size := utf8.DecodeRuneInString(rest)
 		if (r == '*' || r == '_') && !strings.HasPrefix(rest[size:], string(r)) {
 			if r == '_' && intrawordUnderscore(line, i, size) {

@@ -43,7 +43,6 @@ var (
 	WithIgnoreMine     = arisa.WithIgnoreMine
 	WithReconnectDelay = arisa.WithReconnectDelay
 	WithHandlerTimeout = arisa.WithHandlerTimeout
-	WithSeenLimit      = arisa.WithSeenLimit
 	WithLogger         = arisa.WithLogger
 	WithClientOptions  = arisa.WithClientOptions
 	WithAliases        = arisa.WithAliases
