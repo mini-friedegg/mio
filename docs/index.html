@@ -107,7 +107,7 @@
 
       <details class="nav-group" open>
         <summary>기본</summary>
-        <a href="#options">옵션</a>
+        <a href="#options">컨텍스트와 옵션</a>
         <a href="#bot">Bot</a>
         <a href="#chat">ChatContext</a>
         <a href="#channel">Channel</a>
@@ -190,7 +190,7 @@ func main() {
 
       <section class="doc-sec" data-search data-keywords="옵션 options CallOption SendOption WithThread WithTarget WithMediaMode WithMessageID WithCount WithLimit context ChatContext WithContext thread target">
         <h2 id="options">컨텍스트와 옵션</h2>
-        <p>조회·전송 메서드는 Go 표준대로 <code>context.Context</code>를 첫 번째 인자로 받습니다. <code>nil</code>을 넘겨도 <code>context.Background()</code>로 처리합니다. <code>ChatContext</code>는 핸들러에 전달되는 요청 스코프 객체라서 안에서 <code>c.Context()</code>를 쓰고, 다른 <code>ctx</code>를 쓰려면 <code>net/http</code>의 <code>Request.WithContext</code>처럼 <code>c.WithContext(ctx)</code>로 <code>ctx</code>만 바꾼 복사본을 만듭니다. 나머지 옵션은 <code>CallOption</code>(조회)·<code>SendOption</code>(전송)입니다.</p>
+        <p>v0.1.27부터 조회·전송 메서드는 Go 표준대로 <code>context.Context</code>를 첫 번째 인자로 받습니다(<code>WithContext</code> 옵션은 없앴습니다). <code>nil</code>을 넘겨도 <code>context.Background()</code>로 처리합니다. <code>ChatContext</code>는 핸들러에 전달되는 요청 스코프 객체라서 안에서 <code>c.Context()</code>를 쓰고, 다른 <code>ctx</code>를 쓰려면 <code>net/http</code>의 <code>Request.WithContext</code>처럼 <code>c.WithContext(ctx)</code>로 <code>ctx</code>만 바꾼 복사본을 만듭니다. 나머지 옵션은 <code>CallOption</code>(조회)·<code>SendOption</code>(전송)입니다.</p>
         <table>
           <thead><tr><th>옵션</th><th>받는 곳</th><th>설명</th></tr></thead>
           <tbody>

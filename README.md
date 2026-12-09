@@ -56,7 +56,7 @@ func main() {
 
 ## 컨텍스트와 옵션
 
-조회·전송 메서드는 Go 표준대로 `context.Context`를 첫 번째 인자로 받습니다. `nil`을 넘겨도 `context.Background()`로 처리합니다. `ChatContext`는 핸들러에 전달되는 요청 스코프 객체라서 안에서 `c.Context()`를 쓰고, 다른 `ctx`를 쓰려면 `net/http`의 `Request.WithContext`처럼 `c.WithContext(ctx)`로 `ctx`만 바꾼 복사본을 만듭니다.
+v0.1.27부터 조회·전송 메서드는 Go 표준대로 `context.Context`를 첫 번째 인자로 받습니다(`WithContext` 옵션은 없앴습니다). `nil`을 넘겨도 `context.Background()`로 처리합니다. `ChatContext`는 핸들러에 전달되는 요청 스코프 객체라서 안에서 `c.Context()`를 쓰고, 다른 `ctx`를 쓰려면 `net/http`의 `Request.WithContext`처럼 `c.WithContext(ctx)`로 `ctx`만 바꾼 복사본을 만듭니다.
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
