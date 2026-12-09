@@ -148,6 +148,11 @@ type Bot struct {
 	seenLimit      int
 	logger         *log.Logger
 
+	maxConcurrent int
+	perRoomOrder  bool
+	drainTimeout  time.Duration
+	sem           chan struct{}
+
 	client *Client
 
 	clientOptions []ClientOption
@@ -172,6 +177,11 @@ type Bot struct {
 	seen      map[int64]struct{}
 	seenOrder []int64
 	watermark int64
+
+	roomsMu sync.Mutex
+	rooms   map[int64]*roomQueue
+
+	inflight tracker
 
 	gen   atomic.Uint64
 	state atomic.Pointer[botState]
@@ -218,6 +228,9 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		handlerTimeout: 10 * time.Second,
 		seenLimit:      5000,
 		logger:         log.Default(),
+		maxConcurrent:  defaultMaxConcurrent,
+		perRoomOrder:   true,
+		drainTimeout:   defaultDrainTimeout,
 		cooldowns:      make(map[cooldownKey]time.Time),
 		seen:           make(map[int64]struct{}),
 		closed:         make(chan struct{}),
@@ -226,6 +239,9 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		if err := opt(b); err != nil {
 			return nil, err
 		}
+	}
+	if b.maxConcurrent > 0 {
+		b.sem = make(chan struct{}, b.maxConcurrent)
 	}
 
 	c, err := NewClient(b.addr, b.clientOptions...)
@@ -820,6 +836,7 @@ func (b *Bot) Start(ctx context.Context) error {
 	if b == nil || b.client == nil {
 		return ErrNoClient
 	}
+	defer b.waitHandlers()
 
 	for ctx.Err() == nil && !b.stopped() {
 		if err := b.client.HealthCheck(ctx); err != nil {
@@ -875,9 +892,9 @@ func (b *Bot) consume(ctx context.Context) error {
 		}
 		switch {
 		case ev.Message != nil:
-			go b.dispatchMessage(ctx, ev.Message)
+			b.submitMessage(ctx, ev.Message)
 		case ev.Feed != nil:
-			go b.dispatchFeed(ctx, ev.Feed)
+			b.submitFeed(ctx, ev.Feed)
 		}
 	}
 }
@@ -1138,19 +1155,6 @@ func (b *Bot) markSeen(id int64) bool {
 		b.seenOrder = b.seenOrder[1:]
 	}
 	return true
-}
-
-func (b *Bot) Close() error {
-	if b == nil {
-		return nil
-	}
-	b.closeOnce.Do(func() {
-		if b.closed != nil {
-			close(b.closed)
-		}
-	})
-	b.closeStream()
-	return b.client.Close()
 }
 
 func (b *Bot) setStream(stream *EventStream) {

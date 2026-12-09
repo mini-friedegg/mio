@@ -57,6 +57,17 @@ type (
 	Credential     = arisa.Credential
 	Aot            = arisa.Aot
 
+	PhotoAttachment      = arisa.PhotoAttachment
+	MultiPhotoAttachment = arisa.MultiPhotoAttachment
+	VideoAttachment      = arisa.VideoAttachment
+	FileAttachment       = arisa.FileAttachment
+	AudioAttachment      = arisa.AudioAttachment
+	EmoticonAttachment   = arisa.EmoticonAttachment
+	MapAttachment        = arisa.MapAttachment
+	ProfileAttachment    = arisa.ProfileAttachment
+	ReplyAttachment      = arisa.ReplyAttachment
+	MentionAttachment    = arisa.MentionAttachment
+
 	DeleteContext  = arisa.DeleteContext
 	JoinContext    = arisa.JoinContext
 	LeaveContext   = arisa.LeaveContext
@@ -150,6 +161,18 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 
 func WithClientOptions(opts ...ClientOption) BotOption {
 	return arisa.WithClientOptions(opts...)
+}
+
+func WithMaxConcurrent(n int) BotOption {
+	return arisa.WithMaxConcurrent(n)
+}
+
+func WithPerRoomOrder(enabled bool) BotOption {
+	return arisa.WithPerRoomOrder(enabled)
+}
+
+func WithDrainTimeout(d time.Duration) BotOption {
+	return arisa.WithDrainTimeout(d)
 }
 
 func WithAliases(names ...string) CommandOption {

@@ -82,7 +82,7 @@ c.GetChatLog(0, mio.WithLimit(50))
 - `On("chat" | "feed" | "delete" | "join" | "leave" | "kick" | "invite" | "revised" | "panic", handler)` — 핸들러 등록. 모르는 이벤트나 맞지 않는 핸들러는 panic입니다.
 - `OnE(이벤트, handler) error` — `On`과 같지만 panic 대신 error를 돌려줍니다.
 - `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `OnPanic`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
-- `Start(ctx)` / `Close()` — 수신 시작과 종료
+- `Start(ctx)` / `Close()` / `CloseContext(ctx)` / `Wait()` — 수신 시작과 종료(`Close`는 실행 중 핸들러를 기다림)
 - `GetChannel(이름·ID, 옵션...) (*Channel, error)`, `GetChannels(이름·ID, 옵션...)`, `GetAllChannels(옵션...)`
 - `Reply(방, 본문, 옵션...)`, `ReplyMarkdown(방, 본문, 옵션...)`, `ReplyRawMarkdown(방, 본문, richText, 옵션...)`
 - `Client()`, `GetAot(옵션...)`, `Commands()`, `KakaoLink(appKey, origin)`
@@ -185,6 +185,28 @@ bot.OnPanic(func(info *mio.PanicInfo) {
 ```
 
 `PanicInfo`는 `Where`(패닉이 난 곳: `"chat handler"`, `"message handler"` 등), `Value`(recover() 값), `Stack`(`debug.Stack()`), `Chat`(패닉이 난 채팅의 `*ChatContext`, 피드 핸들러면 `nil`), `ChannelID`·`MessageID`(그 방과 메시지)입니다. 로그에도 `panic in chat handler (channel 465883954619222, message 11707)`처럼 방과 메시지가 함께 남습니다. 패닉 핸들러가 error를 돌려주면 로그로 남기고, 핸들러 자신이 panic해도 봇은 죽지 않습니다.
+
+### 동시성
+
+v0.1.24에서 방별 순서·동시 실행 상한·`Close()` 대기를 넣었습니다. 핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 상한을 넘지 않습니다.
+
+| 옵션 | 기본값 | 설명 |
+| --- | --- | --- |
+| `WithMaxConcurrent(n)` | `64` | 동시에 도는 핸들러 고루틴 상한 (`n <= 0`이면 무제한) |
+| `WithPerRoomOrder(enabled)` | `true` | 같은 방의 메시지·피드를 들어온 순서대로 하나씩 실행 |
+| `WithDrainTimeout(d)` | `5s` | `Close()`가 실행 중 핸들러를 기다리는 시간 (`d <= 0`이면 제한 없이) |
+
+수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣습니다. 같은 방(`channelID`)은 큐에서 하나씩 꺼내 순서대로 실행되고 다른 방은 병렬로 돌며, 동시에 실행되는 수는 `WithMaxConcurrent` 안에서 유지됩니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다.
+
+`Close()`는 `closed`를 닫고 이벤트 스트림을 끊은 뒤 실행 중인 핸들러가 끝날 때까지(기본 5초) 기다렸다가 gRPC 연결을 닫습니다. 핸들러에서 마지막 `Reply`까지 마칠 수 있습니다. 대기 시간을 직접 정하려면 `CloseContext(ctx)`, 제한 없이 기다리려면 `Wait()`를 씁니다. `Start(ctx)`도 반환 전에 같은 대기를 합니다.
+
+```go
+bot, _ := mio.Create("127.0.0.1:3005",
+	mio.WithMaxConcurrent(32),
+	mio.WithPerRoomOrder(true),
+	mio.WithDrainTimeout(3*time.Second),
+)
+```
 
 ### 연결
 

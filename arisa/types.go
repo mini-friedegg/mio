@@ -309,15 +309,48 @@ func (m *MessageEvent) hasMediaType(prefix string) bool {
 }
 
 func (m *MessageEvent) File() *FileAttachment {
-	return attachmentOf[FileAttachment](m, "file", "attachment")
+	if file := attachmentOf[FileAttachment](m, "file", "attachment"); file != nil {
+		return file
+	}
+	if !m.hasFlatKeys("name", "size") {
+		return nil
+	}
+	return attachmentOf[FileAttachment](m)
 }
 
 func (m *MessageEvent) Audio() *AudioAttachment {
-	return attachmentOf[AudioAttachment](m, "audio", "attachment")
+	if audio := attachmentOf[AudioAttachment](m, "audio", "attachment"); audio != nil {
+		return audio
+	}
+	if !m.hasFlatKeys("k", "d", "url") {
+		return nil
+	}
+	return attachmentOf[AudioAttachment](m)
 }
 
 func (m *MessageEvent) Emoticon() *EmoticonAttachment {
-	return attachmentOf[EmoticonAttachment](m, "emoticon", "attachment")
+	if emoticon := attachmentOf[EmoticonAttachment](m, "emoticon", "attachment"); emoticon != nil {
+		return emoticon
+	}
+	if !m.hasFlatKeys("path") {
+		return nil
+	}
+	if !m.hasFlatKeys("alt") && !m.hasFlatKeys("name") {
+		return nil
+	}
+	return attachmentOf[EmoticonAttachment](m)
+}
+
+func (m *MessageEvent) hasFlatKeys(keys ...string) bool {
+	if m == nil || len(m.Attachment) == 0 {
+		return false
+	}
+	for _, key := range keys {
+		if v, ok := m.Attachment[key]; !ok || v == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *MessageEvent) Map() *MapAttachment {
@@ -492,6 +525,7 @@ type EmoticonAttachment struct {
 	XconVersion string `json:"xconVersion"`
 	Message     string `json:"msg"`
 	MobileSize  string `json:"s"`
+	Kid         []int  `json:"kid"`
 }
 
 type MapAttachment struct {
