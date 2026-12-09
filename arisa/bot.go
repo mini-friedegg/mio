@@ -1084,14 +1084,14 @@ func (b *Bot) allowCooldown(c *ChatContext, cmd *command) bool {
 	}
 	b.cooldownCalls++
 	if b.cooldownCalls%cooldownSweepEvery == 0 || len(b.cooldowns) >= cooldownLimit {
-		b.pruneCooldowns(now, cmd.cooldown)
+		b.pruneCooldowns(now)
 	}
 	b.cooldowns[key] = now
 	return true
 }
 
-func (b *Bot) pruneCooldowns(now time.Time, longest time.Duration) {
-	retention := max(cooldownRetention, longest)
+func (b *Bot) pruneCooldowns(now time.Time) {
+	retention := max(cooldownRetention, b.maxCooldown())
 	for k, last := range b.cooldowns {
 		if now.Sub(last) >= retention {
 			delete(b.cooldowns, k)
@@ -1108,6 +1108,18 @@ func (b *Bot) pruneCooldowns(now time.Time, longest time.Duration) {
 	for _, k := range keys[:len(keys)/2] {
 		delete(b.cooldowns, k)
 	}
+}
+
+func (b *Bot) maxCooldown() time.Duration {
+	b.regMu.RLock()
+	defer b.regMu.RUnlock()
+	var longest time.Duration
+	for _, cmd := range b.commands {
+		if cmd.cooldown > longest {
+			longest = cmd.cooldown
+		}
+	}
+	return longest
 }
 
 func (b *Bot) markSeen(id int64) bool {

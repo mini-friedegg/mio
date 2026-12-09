@@ -46,6 +46,9 @@ func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) 
 	if parent == nil {
 		parent = context.Background()
 	}
+	if m == nil {
+		m = &MessageEvent{}
+	}
 
 	user := m.Author
 	if user == nil {
@@ -444,7 +447,7 @@ func chatsByIDs(ctx context.Context, c *Client, b *Bot, channelID int64, ids []i
 	}
 	out := make([]*ChatContext, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, newChatContext(context.Background(), c, b, m))
+		out = append(out, newChatContext(ctx, c, b, m))
 	}
 	return out, nil
 }

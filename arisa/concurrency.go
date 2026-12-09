@@ -2,6 +2,7 @@ package arisa
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -197,6 +198,9 @@ func (b *Bot) begin() bool {
 }
 
 func (b *Bot) acquire(ctx context.Context) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	sem := b.sem
 	if sem == nil {
 		return !b.stopped()
@@ -242,9 +246,19 @@ func (b *Bot) CloseContext(ctx context.Context) error {
 		ctx, cancel = drainContext(b.drainTimeout)
 		defer cancel()
 	}
-	b.drain(ctx)
-
-	return b.client.Close()
+	remaining := b.drain(ctx)
+	closeErr := b.client.Close()
+	if remaining == 0 {
+		return closeErr
+	}
+	drainErr := ctx.Err()
+	if drainErr == nil {
+		drainErr = context.DeadlineExceeded
+	}
+	if closeErr != nil {
+		return errors.Join(drainErr, closeErr)
+	}
+	return drainErr
 }
 
 func (b *Bot) Wait() {
@@ -254,13 +268,15 @@ func (b *Bot) Wait() {
 	b.drain(nil)
 }
 
-func (b *Bot) drain(ctx context.Context) {
+func (b *Bot) drain(ctx context.Context) int {
 	if b == nil || b.inflight.pending() == 0 {
-		return
+		return 0
 	}
-	if n := b.inflight.wait(ctx); n > 0 {
+	n := b.inflight.wait(ctx)
+	if n > 0 {
 		b.logf("[go-arisa] shutdown: %d handler goroutine(s) still running", n)
 	}
+	return n
 }
 
 func (b *Bot) waitHandlers() {
