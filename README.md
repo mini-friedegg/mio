@@ -62,11 +62,11 @@ func main() {
 - `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
   - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
 - `ReplyMarkdown(방 이름·ID, 마크다운)` — 서식이 적용된 말풍선을 `adb`로 전송 (`Reply`와 같은 인자), 실패하면 `error`만 돌려줍니다
-- `ReplyRawMarkdown(방 이름·ID, 본문, richText)` — `mio.RichText`나 `mio.Attachment`를 파서 없이 그대로 실어 전송
+- `ReplyRawMarkdown(방 이름·ID, 본문, richText, threadID...)` — `mio.RichText`나 `mio.Attachment`를 파서 없이 그대로 실어 전송
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
-- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyRawMarkdown(본문, richText)`, `ReplyRawMarkdown(target, 본문, richText)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
+- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyRawMarkdown(target, 본문, richText, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
 - **조회**: `GetSource()`, `GetPrevChat(count...)`, `GetNextChat(count...)`, `GetThreadChats(threadID...)`, `GetReadMembers(msgID...)`, `GetUnreadMembers(msgID...)`
 - **프로필**: `GetProfileImageURL()` — 보낸 사람(답장이면 답장 대상)의 프로필 이미지 URL
 - **타입 판별**: `IsNormal()`, `IsPhoto()`, `IsVideo()`, `IsAudio()`, `IsFile()`, `IsReply()`, `IsMultiPhoto()`, `IsEmoticon()`
@@ -111,15 +111,18 @@ bot.ReplyMarkdown("테스트 1012", "## 브리핑\n- 급식")
 
 ```go
 rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
-chat.ReplyRawMarkdown("굵게 기울임", rich)
 chat.ReplyRawMarkdown("테스트 1012", "본문", rich)
+chat.ReplyRawMarkdown(chat.Channel.ID, "본문", rich)
+chat.ReplyRawMarkdown("테스트 1012", "본문", rich, 42)
 bot.ReplyRawMarkdown("테스트 1012", "본문", mio.Attachment{"richText": rich})
-chat.ReplyRawMarkdown("서식 없는 본문", nil)
+chat.ReplyRawMarkdown(nil, "서식 없는 본문", nil)
 ```
 
 - `RichText{Bold, Italic, Strike}` — 범위는 `[시작, 길이]`이고 단위는 UTF-16 코드유닛입니다 (`mio.RichText = arisa.RichText`)
-- `chat.ReplyRawMarkdown(본문, richText)`는 현재 방에, `chat.ReplyRawMarkdown(방 이름·ID, 본문, richText)`는 지정한 방에 보냅니다
+- 첫 번째 인자는 항상 `target`(방 이름·ID)이라 `bot.ReplyRawMarkdown`과 `chat.ReplyRawMarkdown`의 모양이 같습니다. `ChatContext`에서 `nil`을 넘기면 현재 방에 보냅니다
 - `richText`에는 `mio.RichText`, `*mio.RichText`, `mio.Attachment`, `map[string]any`, `nil`(서식 없음)을 넘길 수 있습니다. `{"richText": {...}}` JSON으로 직렬화해 인텐트에 싣고, 이미 `richText` 키가 있는 맵은 그대로 인코딩합니다
+- 맨 뒤에 `threadID`를 하나 더 넘길 수 있습니다 (`chat.ReplyRawMarkdown("테스트 1012", "본문", rich, 42)`). `ReplyMarkdown`처럼 정수 타입인지만 확인하고, adb 인텐트로는 스레드를 지정할 수 없어 방에 그대로 보냅니다
+- 인자가 다섯 개 이상이면 `arisa: reply accepts at most 4 arguments, got N`, `threadID`가 정수가 아니면 `arisa: reply thread id must be an integer, got T`를 돌려줍니다
 - `nil`이나 범위가 빈 `RichText`는 `EXTRA_CHAT_ATTACHMENT` 없이 본문만 보냅니다
 - 본문이 비면 `arisa: markdown message is empty`, 지원하지 않는 타입은 `arisa: unsupported rich text type ...`를 돌려줍니다
 - 실패해도 `Reply`로 대신 보내지 않고 `error`만 돌려줍니다. `ReplyMarkdown`도 같습니다

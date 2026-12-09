@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.17</span>
+    <span class="hero-chip">v0.1.18</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -143,7 +143,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.26 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.17</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.18</code></pre>
         <p>Go 1.26 이상, 실행 중인 arisa2가 필요합니다. adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
       </section>
 
@@ -287,12 +287,13 @@ backlog, _ := ch.GetChatLog(0, 50) // sinceID 이후 50개</code></pre>
         <pre><code data-lang="go">c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 
 rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
-c.ReplyRawMarkdown("굵게 기울임", rich)
 c.ReplyRawMarkdown("테스트 1012", "굵게", rich)
+c.ReplyRawMarkdown(c.Channel.ID, "굵게", rich, 42)
 bot.ReplyRawMarkdown("테스트 1012", "굵게", mio.Attachment{"richText": rich})</code></pre>
         <p><code>richText</code>에는 <code>mio.RichText</code>·<code>*mio.RichText</code>·<code>mio.Attachment</code>·<code>map[string]any</code>·<code>nil</code>을 넘깁니다. <code>nil</code>이면 본문만 보냅니다.</p>
+        <p><code>ReplyRawMarkdown</code>의 첫 인자는 항상 방(<code>target</code>)이고, <code>ChatContext</code>에서 <code>nil</code>을 넘기면 현재 방입니다. 맨 뒤에는 <code>threadID</code>를 하나 더 넘길 수 있는데, 정수 타입인지만 확인하고 방에 그대로 보냅니다.</p>
         <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다. 백틱은 서식 표식이 아니라 글자 그대로 남습니다.</p>
-        <p>두 메서드 모두 adb로 카톡 앱에 공유 인텐트를 넘깁니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다. 인텐트에 스레드 정보가 없어 스레드는 지정할 수 없습니다.</p>
+        <p>두 메서드 모두 adb로 카톡 앱에 공유 인텐트를 넘깁니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다. 인텐트에 스레드 정보가 없어 <code>threadID</code>를 넘겨도 스레드로는 가지 않고 방에 그대로 보냅니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="피드 feed FeedEvent OnFeed OnDelete OnInvite OnLeave IsKicked OnKick OnJoin OnRevised 삭제 수정 입장 퇴장 강퇴 초대">
@@ -385,7 +386,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.17 · Apache-2.0</span>
+        <span>mio v0.1.18 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

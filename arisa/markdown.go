@@ -294,44 +294,52 @@ func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
 	return replyMarkdown(c.client, c.bot, c.ChannelID(), first, rest...)
 }
 
-func (b *Bot) ReplyRawMarkdown(target any, text string, richText any) error {
+func (b *Bot) ReplyRawMarkdown(target any, text string, richText any, extra ...any) error {
 	if b == nil || b.client == nil {
 		return errNoClient
 	}
-	ch := resolveChannel(b.client, b, target)
+	if err := checkMarkdownExtra(extra); err != nil {
+		return err
+	}
+	return rawMarkdownToTarget(b.client, b, target, text, richText)
+}
+
+func (c *ChatContext) ReplyRawMarkdown(target any, text string, richText any, extra ...any) error {
+	if c == nil {
+		return errNilChannel
+	}
+	if err := checkMarkdownExtra(extra); err != nil {
+		return err
+	}
+	if target == nil {
+		target = c.ChannelID()
+	}
+	return rawMarkdownToTarget(c.client, c.bot, target, text, richText)
+}
+
+func checkMarkdownExtra(extra []any) error {
+	switch len(extra) {
+	case 0:
+		return nil
+	case 1:
+		if _, ok := replyInt64(extra[0]); !ok {
+			return fmt.Errorf("arisa: reply thread id must be an integer, got %T", extra[0])
+		}
+		return nil
+	default:
+		return fmt.Errorf("arisa: reply accepts at most 4 arguments, got %d", 3+len(extra))
+	}
+}
+
+func rawMarkdownToTarget(c *Client, b *Bot, target any, text string, richText any) error {
+	if c == nil {
+		return errNoClient
+	}
+	ch := resolveChannel(c, b, target)
 	if err := ch.Err(); err != nil {
 		return err
 	}
 	return sendRawMarkdown(ch.ID, text, richText)
-}
-
-func (c *ChatContext) ReplyRawMarkdown(first any, rest ...any) error {
-	if c == nil {
-		return errNilChannel
-	}
-	switch len(rest) {
-	case 0, 1:
-		text, ok := first.(string)
-		if !ok {
-			return fmt.Errorf("arisa: reply text must be a string, got %T", first)
-		}
-		if len(rest) == 0 {
-			return sendRawMarkdown(c.ChannelID(), text, nil)
-		}
-		return sendRawMarkdown(c.ChannelID(), text, rest[0])
-	case 2:
-		text, ok := rest[0].(string)
-		if !ok {
-			return fmt.Errorf("arisa: reply text must be a string, got %T", rest[0])
-		}
-		ch := resolveChannel(c.client, c.bot, first)
-		if err := ch.Err(); err != nil {
-			return err
-		}
-		return sendRawMarkdown(ch.ID, text, rest[1])
-	default:
-		return fmt.Errorf("arisa: reply accepts at most 3 arguments, got %d", len(rest)+1)
-	}
 }
 
 func sendRawMarkdown(channelID int64, text string, richText any) error {
