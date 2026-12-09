@@ -270,7 +270,6 @@ func (c *ChatContext) IsReply() bool      { return c.Type == 26 }
 func (c *ChatContext) IsMultiPhoto() bool { return c.Type == 27 }
 func (c *ChatContext) IsEmoticon() bool   { return c.Type == 12 || c.Type == 20 || c.Type == 25 }
 
-// IsMention은 메시지에 멘션이 붙어 있으면 true다. 전체 멘션도 멘션으로 본다.
 func (c *ChatContext) IsMention() bool {
 	if c == nil || c.Raw == nil {
 		return false
@@ -278,7 +277,6 @@ func (c *ChatContext) IsMention() bool {
 	return c.Raw.IsMention()
 }
 
-// GetMentions는 메시지에서 멘션된 사용자를 돌려준다. 멘션이 없으면 nil이다.
 func (c *ChatContext) GetMentions() ([]*User, error) {
 	if c == nil || c.Raw == nil {
 		return nil, nil

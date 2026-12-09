@@ -320,7 +320,6 @@ func (m *MessageEvent) Mentions() []MentionAttachment {
 	return out.Mentions
 }
 
-// MentionIDs는 attachment의 mentions 배열에서 user_id를 중되 없이 뽑는다.
 func (m *MessageEvent) MentionIDs() []int64 {
 	if m == nil || len(m.Attachment) == 0 {
 		return nil
@@ -346,7 +345,6 @@ func (m *MessageEvent) MentionIDs() []int64 {
 	return ids
 }
 
-// IsMention은 attachment에 멘션이나 전체 멘션이 붙어 있으면 true다.
 func (m *MessageEvent) IsMention() bool {
 	if m == nil || len(m.Attachment) == 0 {
 		return false
