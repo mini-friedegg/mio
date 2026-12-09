@@ -333,6 +333,14 @@ func resolveChannels[T Target](ctx context.Context, c *Client, b *Bot, target T)
 }
 
 func targetChannelID[T Target](target T) (int64, bool) {
+	switch value := any(target).(type) {
+	case int64:
+		return value, true
+	case int:
+		return int64(value), true
+	case int32:
+		return int64(value), true
+	}
 	value := reflect.ValueOf(target)
 	switch value.Kind() {
 	case reflect.Int, reflect.Int32, reflect.Int64:
@@ -342,6 +350,9 @@ func targetChannelID[T Target](target T) (int64, bool) {
 }
 
 func targetChannelName[T Target](target T) string {
+	if value, ok := any(target).(string); ok {
+		return strings.TrimSpace(value)
+	}
 	value := reflect.ValueOf(target)
 	if value.Kind() == reflect.String {
 		return strings.TrimSpace(value.String())

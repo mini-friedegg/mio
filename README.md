@@ -188,9 +188,9 @@ bot.OnPanic(func(info *mio.PanicInfo) {
 
 ## 성능
 
-v0.1.21에서 핫패스를 실측으로 고쳤습니다. 같은 머신(Intel N100), `GOEXPERIMENT=jsonv2 go test ./arisa -bench . -benchmem -benchtime=200ms -count=3` 중앙값입니다.
+v0.1.21·v0.1.22에서 핫패스를 실측으로 고쳤습니다. 같은 머신(Intel N100), `GOEXPERIMENT=jsonv2 go test ./arisa -bench . -benchmem -benchtime=200ms -count=3` 중앙값입니다.
 
-| 벤치마크 | Before (v0.1.20) | After (v0.1.21) |
+| 벤치마크 | Before (v0.1.20) | After (v0.1.22) |
 | --- | --- | --- |
 | 메시지 디스패치 (`dispatchMessage`) | 1628 ns/op · 924 B/op · 12 allocs/op | 1380 ns/op · 812 B/op · 7 allocs/op |
 | 핸들러 체인 구성 (`handle`) | 208.5 ns/op · 96 B/op · 5 allocs/op | 66.9 ns/op · 0 B/op · 0 allocs/op |
@@ -203,6 +203,7 @@ v0.1.21에서 핫패스를 실측으로 고쳤습니다. 같은 머신(Intel N10
 | 방 행 변환 (`channelFromRow`) | 13.7 µs/op · 5511 B/op · 79 allocs/op | 5.5 µs/op · 3840 B/op · 64 allocs/op |
 | ID 배열 파싱 (`parseJSONInt64Array`) | 500 ns/op · 128 B/op · 5 allocs/op | 240 ns/op · 96 B/op · 2 allocs/op |
 | richText JSON (`richTextJSON`) | 2.7 µs/op · 1576 B/op · 25 allocs/op | 1.6 µs/op · 744 B/op · 10 allocs/op |
+| 방 지정 변환 (`targetChannelID`, `int64`) | 4.2 ns/op · 0 B/op · 0 allocs/op | 2.7 ns/op · 0 B/op · 0 allocs/op |
 
 핸들러 체인은 등록이 바뀔 때만 다시 만들고 메시지마다 재사용하며, `recoverPanic`은 정상 경로에서 0 alloc입니다.
 
