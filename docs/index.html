@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.18</span>
+    <span class="hero-chip">v0.1.19</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -143,7 +143,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.18</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.19</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
@@ -409,7 +409,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.18 · Apache-2.0</span>
+        <span>mio v0.1.19 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>
