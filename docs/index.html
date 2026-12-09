@@ -11,7 +11,7 @@
 <meta property="og:description" content="mio.Create 하나로 연결하고 bot.On으로 기능을 붙이는 Go 카카오톡 봇 프레임워크.">
 <meta property="og:url" content="https://mini-friedegg.github.io/mio/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233578e5'/%3E%3Ctext x='32' y='45' font-family='system-ui' font-size='38' font-weight='800' fill='white' text-anchor='middle'%3Em%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=2.1.0">
+<link rel="stylesheet" href="assets/style.css?v=2.2.0">
 </head>
 <body>
 
@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.15 · Apache-2.0</span>
+    <span class="hero-chip">v0.1.16 · Apache-2.0</span>
     <h1>카카오톡 봇을<br><span class="hl">Go</span>로 짭니다</h1>
     <p class="hero-lead">Arisa2에 붙어 메시지와 방 이벤트를 받고 답장합니다. <code>mio.Create</code>로 한 번 연결한 뒤 <code>bot.On</code>으로 기능을 붙입니다.</p>
     <div class="hero-actions">
@@ -144,12 +144,12 @@
           <li><strong>조회</strong> — 방·멤버·이전/다음 메시지·스레드·읽음.</li>
           <li><strong>저수준</strong> — <code>Client.RawQuery</code>로 카톡 DB 직접 질의, <code>Decrypt</code>로 복호화.</li>
         </ul>
-        <p>이 문서는 <strong>v0.1.15</strong> 소스를 기준으로 합니다.</p>
+        <p>이 문서는 <strong>v0.1.16</strong> 소스를 기준으로 합니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.26 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.15</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.16</code></pre>
         <p>Go 1.26 이상이 필요하고, Arisa2가 실행 중이어야 합니다. adb는 <code>ReplyMarkdown</code>을 쓸 때만 필요합니다.</p>
       </section>
 
@@ -197,7 +197,7 @@ func main() {
         </ul>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithSeenLimit WithLogger Command 방 찾기 보내기">
+      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithLogger Command 방 찾기 보내기">
         <h2 id="bot">Bot</h2>
         <div class="sig"><span>func NewBot(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">루트 별칭: mio.Create</span></div>
         <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
@@ -214,7 +214,6 @@ defer bot.Close()</code></pre>
             <tr><td><code>WithIgnoreMine</code></td><td><code>true</code></td><td>봇 자신의 메시지 무시</td></tr>
             <tr><td><code>WithReconnectDelay</code></td><td><code>2s</code></td><td>재연결 대기</td></tr>
             <tr><td><code>WithHandlerTimeout</code></td><td><code>10s</code></td><td>핸들러 제한 시간</td></tr>
-            <tr><td><code>WithSeenLimit</code></td><td><code>5000</code></td><td>중복 이벤트 기억 수</td></tr>
             <tr><td><code>WithLogger</code></td><td><code>log.Default()</code></td><td>내부 로그 (<code>nil</code>이면 끔)</td></tr>
             <tr><td><code>WithClientOptions</code></td><td>—</td><td>내부 Client 옵션</td></tr>
           </tbody>
@@ -304,7 +303,7 @@ backlog, _ := ch.GetChatLog(0, 50) // sinceID 이후 50개</code></pre>
         </table>
         <pre><code data-lang="go">c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 c.ReplyRawMarkdown("**굵게** *기울임*") // 보내지는 본문: 굵게 기울임</code></pre>
-        <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code>`코드`</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다.</p>
+        <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다. 백틱은 서식 표식이 아니라 글자 그대로 남습니다.</p>
         <p><code>ReplyMarkdown</code>은 adb로 카톡 앱에 공유 인텐트를 넘깁니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다. adb 인텐트에 스레드 정보가 없어 스레드는 지정할 수 없습니다.</p>
       </section>
 
@@ -398,7 +397,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>Mio v0.1.15 · Apache-2.0</span>
+        <span>Mio v0.1.16 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>
@@ -417,6 +416,6 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
 </button>
 
-<script src="assets/app.js?v=2.1.0"></script>
+<script src="assets/app.js?v=2.2.0"></script>
 </body>
 </html>
