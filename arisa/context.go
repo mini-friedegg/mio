@@ -127,54 +127,34 @@ func (c *ChatContext) ChannelID() int64 {
 	return c.Channel.ID
 }
 
-func (c *ChatContext) Reply(text string, threadID ...int64) error {
-	return c.ReplyContext(nil, text, threadID...)
-}
-
-func (c *ChatContext) ReplyContext(ctx context.Context, text string, threadID ...int64) error {
+func (c *ChatContext) Reply(text string, opts ...SendOption) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	if ctx == nil {
-		ctx = c.Context()
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(c.Context())
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
+	if err != nil {
+		return err
 	}
-	tid := c.ThreadID
-	if len(threadID) > 0 {
-		tid = threadID[0]
-	}
-	return replyToChannel(ctx, c.client, c.ChannelID(), text, tid)
+	return replyToChannel(ctx, c.client, channelID, text, cfg.threadID(c.ThreadID))
 }
 
-func (c *ChatContext) ReplyTo[T Target](target T, text string, threadID ...int64) error {
-	return c.ReplyToContext(nil, target, text, threadID...)
-}
-
-func (c *ChatContext) ReplyToContext[T Target](ctx context.Context, target T, text string, threadID ...int64) error {
+func (c *ChatContext) ReplyMedia[M MediaInput](input M, opts ...SendOption) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	return replyToTarget(ctx, c.client, c.bot, target, text, firstThreadID(threadID))
-}
-
-func (c *ChatContext) ReplyMedia[M MediaInput](input M, mode ...MediaMode) error {
-	return c.ReplyMediaContext(nil, input, mode...)
-}
-
-func (c *ChatContext) ReplyMediaContext[M MediaInput](ctx context.Context, input M, mode ...MediaMode) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	if ctx == nil {
-		ctx = c.Context()
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(c.Context())
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
+	if err != nil {
+		return err
 	}
 	files, err := normalizeMedia(ctx, input)
 	if err != nil {
 		return err
 	}
-	return sendMediaFiles(ctx, c.client, c.ChannelID(), files, mode...)
+	return sendMediaFiles(ctx, c.client, channelID, files, cfg.modes()...)
 }
 
 func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, error) {
@@ -184,7 +164,7 @@ func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, er
 	case MediaFile:
 		return []MediaFile{v}, nil
 	case string:
-		mf, err := PrepareMediaContext(ctx, v)
+		mf, err := prepareMedia(ctx, v)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +172,7 @@ func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, er
 	case []string:
 		files := make([]MediaFile, 0, len(v))
 		for _, s := range v {
-			mf, err := PrepareMediaContext(ctx, s)
+			mf, err := prepareMedia(ctx, s)
 			if err != nil {
 				return nil, err
 			}
@@ -206,26 +186,24 @@ func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, er
 }
 
 func (c *ChatContext) ReplyImage(source string, opts ...MediaOption) error {
-	return c.ReplyImageContext(nil, source, opts...)
-}
-
-func (c *ChatContext) ReplyImageContext(ctx context.Context, source string, opts ...MediaOption) error {
-	mf, err := PrepareMediaContext(ctx, source, opts...)
+	if c == nil {
+		return ErrNilChat
+	}
+	mf, err := prepareMedia(c.Context(), source, opts...)
 	if err != nil {
 		return err
 	}
-	return c.ReplyMediaContext(ctx, []MediaFile{mf}, MediaSingle)
+	return c.ReplyMedia([]MediaFile{mf}, WithMediaMode(MediaSingle))
 }
 
 func (c *ChatContext) ReplyImageBytes(name string, data []byte) error {
-	return c.ReplyImageBytesContext(nil, name, data)
-}
-
-func (c *ChatContext) ReplyImageBytesContext(ctx context.Context, name string, data []byte) error {
+	if c == nil {
+		return ErrNilChat
+	}
 	if name == "" {
 		name = "image.png"
 	}
-	return c.ReplyMediaContext(ctx, []MediaFile{{Name: name, Data: data}}, MediaSingle)
+	return c.ReplyMedia([]MediaFile{{Name: name, Data: data}}, WithMediaMode(MediaSingle))
 }
 
 func (c *ChatContext) HasSource() bool {
@@ -235,17 +213,12 @@ func (c *ChatContext) HasSource() bool {
 	return c.Raw.SourceID() != 0
 }
 
-func (c *ChatContext) GetSource() (*ChatContext, error) {
-	return c.GetSourceContext(nil)
-}
-
-func (c *ChatContext) GetSourceContext(ctx context.Context) (*ChatContext, error) {
+func (c *ChatContext) GetSource(opts ...CallOption) (*ChatContext, error) {
 	if c == nil || c.Raw == nil || c.client == nil {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
+	cfg := newCallConfig(opts)
+	ctx := cfg.context(c.Context())
 	srcID := c.Raw.SourceID()
 	if srcID == 0 {
 		return nil, nil
@@ -257,59 +230,43 @@ func (c *ChatContext) GetSourceContext(ctx context.Context) (*ChatContext, error
 	return newChatContext(ctx, c.client, c.bot, ev), nil
 }
 
-func (c *ChatContext) GetReadMembers(messageID ...int64) ([]*User, error) {
-	return c.GetReadMembersContext(nil, messageID...)
+func (c *ChatContext) GetReadMembers(opts ...CallOption) ([]*User, error) {
+	cfg := newCallConfig(opts)
+	return c.membersByWatermark(cfg.context(c.Context()), true, cfg.messageID)
 }
 
-func (c *ChatContext) GetReadMembersContext(ctx context.Context, messageID ...int64) ([]*User, error) {
-	return c.membersByWatermark(ctx, true, messageID...)
+func (c *ChatContext) GetUnreadMembers(opts ...CallOption) ([]*User, error) {
+	cfg := newCallConfig(opts)
+	return c.membersByWatermark(cfg.context(c.Context()), false, cfg.messageID)
 }
 
-func (c *ChatContext) GetUnreadMembers(messageID ...int64) ([]*User, error) {
-	return c.GetUnreadMembersContext(nil, messageID...)
-}
-
-func (c *ChatContext) GetUnreadMembersContext(ctx context.Context, messageID ...int64) ([]*User, error) {
-	return c.membersByWatermark(ctx, false, messageID...)
-}
-
-func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID ...int64) ([]*User, error) {
+func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {
 	if c == nil || c.client == nil {
 		return nil, ErrNoClient
 	}
 	if c.Channel == nil {
 		return nil, ErrNilChannel
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
 	targetID := c.ID
-	if len(messageID) > 0 && messageID[0] > 0 {
-		targetID = messageID[0]
+	if messageID > 0 {
+		targetID = messageID
 	} else if c.Raw != nil && c.Raw.SourceID() != 0 {
 		targetID = c.Raw.SourceID()
 	}
 	return watermarkMembers(ctx, c.client, c.Channel.ID, targetID, wantRead)
 }
 
-func (c *ChatContext) GetThreadChats(threadID ...int64) ([]*ChatContext, error) {
-	return c.GetThreadChatsContext(nil, threadID...)
-}
-
-func (c *ChatContext) GetThreadChatsContext(ctx context.Context, threadID ...int64) ([]*ChatContext, error) {
+func (c *ChatContext) GetThreadChats(opts ...CallOption) ([]*ChatContext, error) {
 	if c == nil || c.client == nil {
 		return nil, ErrNoClient
 	}
 	if c.Channel == nil {
 		return nil, ErrNilChannel
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	tid := c.ThreadID
-	if len(threadID) > 0 && threadID[0] > 0 {
-		tid = threadID[0]
-	} else if tid == 0 {
+	cfg := newCallConfig(opts)
+	ctx := cfg.context(c.Context())
+	tid := cfg.threadID(c.ThreadID)
+	if tid == 0 {
 		tid = c.ID
 	}
 	if tid == 0 {
@@ -322,39 +279,27 @@ func (c *ChatContext) GetThreadChatsContext(ctx context.Context, threadID ...int
 	return chatsByIDs(ctx, c.client, c.bot, c.Channel.ID, ids)
 }
 
-func (c *ChatContext) GetPrevChat(count ...int) (*ChatContext, error) {
-	return c.GetPrevChatContext(nil, count...)
+func (c *ChatContext) GetPrevChat(opts ...CallOption) (*ChatContext, error) {
+	cfg := newCallConfig(opts)
+	return c.adjacentChat(&cfg, "id < ?", "DESC")
 }
 
-func (c *ChatContext) GetPrevChatContext(ctx context.Context, count ...int) (*ChatContext, error) {
-	return c.adjacentChat(ctx, "id < ?", "DESC", count...)
+func (c *ChatContext) GetNextChat(opts ...CallOption) (*ChatContext, error) {
+	cfg := newCallConfig(opts)
+	return c.adjacentChat(&cfg, "id > ?", "ASC")
 }
 
-func (c *ChatContext) GetNextChat(count ...int) (*ChatContext, error) {
-	return c.GetNextChatContext(nil, count...)
-}
-
-func (c *ChatContext) GetNextChatContext(ctx context.Context, count ...int) (*ChatContext, error) {
-	return c.adjacentChat(ctx, "id > ?", "ASC", count...)
-}
-
-func (c *ChatContext) adjacentChat(ctx context.Context, where, order string, count ...int) (*ChatContext, error) {
+func (c *ChatContext) adjacentChat(cfg *callConfig, where, order string) (*ChatContext, error) {
 	if c == nil || c.client == nil {
 		return nil, ErrNoClient
 	}
 	if c.Channel == nil {
 		return nil, ErrNilChannel
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	n := 1
-	if len(count) > 0 && count[0] > 0 {
-		n = count[0]
-	}
+	ctx := cfg.context(c.Context())
 	rows, err := c.client.RawQuery(ctx,
 		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND %s ORDER BY id %s LIMIT 1 OFFSET ?", where, order),
-		c.Channel.ID, c.ID, n-1,
+		c.Channel.ID, c.ID, cfg.chatCount(1)-1,
 	)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -386,11 +331,7 @@ func (c *ChatContext) IsMention() bool {
 	return c.Raw.IsMention()
 }
 
-func (c *ChatContext) GetMentions() ([]*User, error) {
-	return c.GetMentionsContext(nil)
-}
-
-func (c *ChatContext) GetMentionsContext(ctx context.Context) ([]*User, error) {
+func (c *ChatContext) GetMentions(opts ...CallOption) ([]*User, error) {
 	if c == nil || c.Raw == nil {
 		return nil, nil
 	}
@@ -405,9 +346,8 @@ func (c *ChatContext) GetMentionsContext(ctx context.Context) ([]*User, error) {
 		}
 		return users, nil
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
+	cfg := newCallConfig(opts)
+	ctx := cfg.context(c.Context())
 	var channelID int64
 	if c.Channel != nil {
 		channelID = c.Channel.ID
@@ -492,14 +432,34 @@ func parseJSONInt64Array(v any) []int64 {
 		}
 		return out
 	case string:
-		if value == "" {
-			return nil
-		}
-		var arr []int64
-		if err := jsonv2.Unmarshal([]byte(value), &arr, jsonUnmarshalOptions); err != nil {
-			return nil
-		}
-		return arr
+		return parseInt64Array(value)
 	}
 	return nil
+}
+
+func parseInt64Array(value string) []int64 {
+	body := strings.TrimSpace(value)
+	if len(body) < 2 || body[0] != '[' || body[len(body)-1] != ']' {
+		return nil
+	}
+	body = strings.TrimSpace(body[1 : len(body)-1])
+	if body == "" {
+		return nil
+	}
+	parts := strings.Split(body, ",")
+	out := make([]int64, 0, len(parts))
+	for _, part := range parts {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil {
+			var decoded []int64
+			if jsonv2.Unmarshal([]byte(value), &decoded, jsonUnmarshalOptions) != nil {
+				return nil
+			}
+			return decoded
+		}
+		if id != 0 {
+			out = append(out, id)
+		}
+	}
+	return out
 }

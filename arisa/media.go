@@ -29,10 +29,10 @@ func WithMediaMIME(mimeType string) MediaOption {
 }
 
 func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
-	return PrepareMediaContext(context.Background(), source, opts...)
+	return prepareMedia(nil, source, opts...)
 }
 
-func PrepareMediaContext(ctx context.Context, source string, opts ...MediaOption) (MediaFile, error) {
+func prepareMedia(ctx context.Context, source string, opts ...MediaOption) (MediaFile, error) {
 	var mf MediaFile
 	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
 		req, err := http.NewRequestWithContext(orBackground(ctx), http.MethodGet, source, nil)

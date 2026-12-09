@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"mime"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 
 	arisav1 "github.com/mini-friedegg/mio/gen/arisa/v1"
@@ -158,12 +160,19 @@ func (a Attachment) ToJSON(indent ...string) string {
 	if len(a) == 0 {
 		return "{}"
 	}
-	var b strings.Builder
-	enc := newJSONEncoder(&b, step)
-	if err := jsonv2.MarshalEncode(enc, map[string]any(a), jsonMarshalOptions); err != nil {
+	var (
+		raw []byte
+		err error
+	)
+	if step == "" {
+		raw, err = jsonv2.Marshal(map[string]any(a), jsonMarshalOptions)
+	} else {
+		raw, err = jsonv2.Marshal(map[string]any(a), jsonMarshalOptions, jsontext.WithIndent(step))
+	}
+	if err != nil {
 		return "{}"
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.TrimRight(string(raw), "\n")
 }
 
 type MessageEvent struct {
@@ -307,23 +316,27 @@ func (m *MessageEvent) MentionIDs() []int64 {
 	if m == nil || len(m.Attachment) == 0 {
 		return nil
 	}
-	var payload struct {
-		Mentions []struct {
-			UserID JSONNumber `json:"user_id"`
-		} `json:"mentions"`
-	}
-	if !m.attachmentInto(&payload) {
+	mentions, ok := m.Attachment["mentions"].([]any)
+	if !ok || len(mentions) == 0 {
 		return nil
 	}
-	var ids []int64
-	seen := make(map[int64]bool, len(payload.Mentions))
-	for _, mention := range payload.Mentions {
-		id := toInt64(mention.UserID)
-		if id == 0 || seen[id] {
+	ids := make([]int64, 0, len(mentions))
+	for _, mention := range mentions {
+		entry, ok := mention.(map[string]any)
+		if !ok {
 			continue
 		}
-		seen[id] = true
+		id := toInt64(entry["user_id"])
+		if id == 0 {
+			id = toInt64(entry["userId"])
+		}
+		if id == 0 || slices.Contains(ids, id) {
+			continue
+		}
 		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	return ids
 }

@@ -47,8 +47,10 @@ func parseMarkdown(markdown string) markdownText {
 }
 
 func formatMarkdown(markdown string) (string, RichText) {
-	normalized := strings.ReplaceAll(markdown, "\r\n", "\n")
-	lines := strings.Split(normalized, "\n")
+	normalized := markdown
+	if strings.Contains(normalized, "\r\n") {
+		normalized = strings.ReplaceAll(normalized, "\r\n", "\n")
+	}
 	writer := &markdownWriter{}
 	writer.buf.Grow(len(normalized))
 	bold := rangeSet{}
@@ -62,39 +64,56 @@ func formatMarkdown(markdown string) (string, RichText) {
 		}
 		started = true
 	}
-	for _, line := range lines {
+	remaining := normalized
+	for {
+		line := remaining
+		last := true
+		if i := strings.IndexByte(remaining, '\n'); i >= 0 {
+			line = remaining[:i]
+			remaining = remaining[i+1:]
+			last = false
+		}
 		trimmed := strings.TrimLeft(line, " ")
 		if strings.HasPrefix(trimmed, "```") {
 			if fence {
 				fence = false
+				if last {
+					break
+				}
 				continue
 			}
 			if !strings.Contains(trimmed[3:], "```") {
 				fence = true
+				if last {
+					break
+				}
 				continue
 			}
 		}
 		emit()
 		if fence {
 			writeLiteral(writer, line)
-			continue
+		} else {
+			heading := false
+			indent := line[:len(line)-len(trimmed)]
+			if level := headingLevel(trimmed); level > 0 {
+				line = strings.TrimLeft(trimmed[level:], " ")
+				heading = true
+			} else if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+				line = indent + "• " + trimmed[2:]
+			} else if strings.HasPrefix(trimmed, "> ") {
+				line = indent + trimmed[2:]
+			} else if trimmed == "---" || trimmed == "***" {
+				line = indent + "─────────"
+			}
+			start := writer.pos
+			parseInline(writer, line, &bold, &italic, &strike)
+			if heading && writer.pos > start {
+				bold.add(start, writer.pos-start)
+			}
 		}
-		heading := false
-		indent := line[:len(line)-len(trimmed)]
-		if level := headingLevel(trimmed); level > 0 {
-			line = strings.TrimLeft(trimmed[level:], " ")
-			heading = true
-		} else if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
-			line = indent + "• " + trimmed[2:]
-		} else if strings.HasPrefix(trimmed, "> ") {
-			line = indent + trimmed[2:]
-		} else if trimmed == "---" || trimmed == "***" {
-			line = indent + "─────────"
-		}
-		start := writer.pos
-		parseInline(writer, line, &bold, &italic, &strike)
-		if heading && writer.pos > start {
-			bold.add(start, writer.pos-start)
+		if last {
+			break
 		}
 	}
 	text := writer.String()
@@ -142,7 +161,12 @@ func (w *markdownWriter) writeRune(r rune) {
 
 func writeLiteral(w *markdownWriter, text string) {
 	w.buf.WriteString(text)
-	for _, r := range text {
+	ascii := 0
+	for ascii < len(text) && text[ascii] < utf8.RuneSelf {
+		ascii++
+	}
+	w.pos += ascii
+	for _, r := range text[ascii:] {
 		w.pos += utf16.RuneLen(r)
 	}
 }
@@ -285,82 +309,30 @@ const defaultAdbPath = "adb"
 
 const adbTimeout = 20 * time.Second
 
-func (c *ChatContext) ReplyMarkdown(text string) error {
-	return c.ReplyMarkdownContext(nil, text)
-}
-
-func (c *ChatContext) ReplyMarkdownContext(ctx context.Context, text string) error {
+func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	return sendMarkdown(ctx, c.ChannelID(), text)
-}
-
-func (c *ChatContext) ReplyMarkdownTo[T Target](target T, text string) error {
-	return c.ReplyMarkdownToContext(nil, target, text)
-}
-
-func (c *ChatContext) ReplyMarkdownToContext[T Target](ctx context.Context, target T, text string) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	return markdownToTarget(ctx, c.client, c.bot, target, text)
-}
-
-func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText) error {
-	return c.ReplyRawMarkdownContext(nil, text, rich)
-}
-
-func (c *ChatContext) ReplyRawMarkdownContext(ctx context.Context, text string, rich RichText) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	return sendRawMarkdown(ctx, c.ChannelID(), text, rich)
-}
-
-func (c *ChatContext) ReplyRawMarkdownTo[T Target](target T, text string, rich RichText) error {
-	return c.ReplyRawMarkdownToContext(nil, target, text, rich)
-}
-
-func (c *ChatContext) ReplyRawMarkdownToContext[T Target](ctx context.Context, target T, text string, rich RichText) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	if ctx == nil {
-		ctx = c.Context()
-	}
-	return rawMarkdownToTarget(ctx, c.client, c.bot, target, text, rich)
-}
-
-func markdownToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string) error {
-	if c == nil {
-		return ErrNoClient
-	}
-	ch, err := resolveChannel(ctx, c, b, target)
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(c.Context())
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err
 	}
-	return sendMarkdown(ctx, ch.ID, text)
+	return sendMarkdown(ctx, channelID, text)
 }
 
-func rawMarkdownToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string, rich RichText) error {
+func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText, opts ...SendOption) error {
 	if c == nil {
-		return ErrNoClient
+		return ErrNilChat
 	}
-	ch, err := resolveChannel(ctx, c, b, target)
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(c.Context())
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
 	if err != nil {
 		return err
 	}
-	return sendRawMarkdown(ctx, ch.ID, text, rich)
+	return sendRawMarkdown(ctx, channelID, text, rich)
 }
 
 func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
@@ -391,12 +363,11 @@ func richTextJSON(rich RichText) (string, error) {
 	if len(attachment) == 0 {
 		return "", nil
 	}
-	var buf bytes.Buffer
-	enc := newJSONEncoder(&buf, "")
-	if err := jsonv2.MarshalEncode(enc, map[string]any(attachment), jsonMarshalOptions); err != nil {
+	raw, err := jsonv2.Marshal(map[string]any(attachment), jsonMarshalOptions)
+	if err != nil {
 		return "", fmt.Errorf("arisa: encode attachment: %w", err)
 	}
-	return strings.TrimRight(buf.String(), "\n"), nil
+	return strings.TrimRight(string(raw), "\n"), nil
 }
 
 func adbTarget(ctx context.Context) (string, string, error) {

@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"bytes"
-	"io"
 	"strconv"
 
 	"encoding/json/jsontext"
@@ -64,69 +63,64 @@ func (n *JSONNumber) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func newJSONEncoder(w io.Writer, indent string) *jsontext.Encoder {
-	opts := []jsontext.Options{jsontext.EscapeForJS(true)}
-	if indent != "" {
-		opts = append(opts, jsontext.WithIndent(indent))
-	}
-	return jsontext.NewEncoder(w, opts...)
-}
-
 func decodeJSON(raw []byte) (any, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	value, err := dec.ReadValue()
+	return readJSONValue(dec)
+}
+
+func readJSONValue(dec *jsontext.Decoder) (any, error) {
+	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, err
 	}
-	return jsonValueToGo(value)
-}
-
-func jsonValueToGo(value jsontext.Value) (any, error) {
-	if len(value) == 0 {
-		return nil, nil
-	}
-	switch value[0] {
+	switch tok.Kind() {
 	case '{':
-		var members map[string]jsontext.Value
-		if err := jsonv2.Unmarshal(value, &members, jsonUnmarshalOptions); err != nil {
-			return nil, err
-		}
-		out := make(map[string]any, len(members))
-		for key, member := range members {
-			decoded, err := jsonValueToGo(member)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = decoded
-		}
-		return out, nil
+		return readJSONObject(dec)
 	case '[':
-		var elements []jsontext.Value
-		if err := jsonv2.Unmarshal(value, &elements, jsonUnmarshalOptions); err != nil {
-			return nil, err
-		}
-		out := make([]any, len(elements))
-		for i, element := range elements {
-			decoded, err := jsonValueToGo(element)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = decoded
-		}
-		return out, nil
+		return readJSONArray(dec)
 	case '"':
-		var s string
-		if err := jsonv2.Unmarshal(value, &s, jsonUnmarshalOptions); err != nil {
-			return nil, err
-		}
-		return s, nil
+		return tok.String(), nil
 	case 't':
 		return true, nil
 	case 'f':
 		return false, nil
 	case 'n':
 		return nil, nil
-	default:
-		return JSONNumber(bytes.TrimSpace(value)), nil
 	}
+	return JSONNumber(tok.String()), nil
+}
+
+func readJSONObject(dec *jsontext.Decoder) (any, error) {
+	object := make(map[string]any)
+	for dec.PeekKind() != '}' {
+		key, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		name := key.String()
+		value, err := readJSONValue(dec)
+		if err != nil {
+			return nil, err
+		}
+		object[name] = value
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	return object, nil
+}
+
+func readJSONArray(dec *jsontext.Decoder) (any, error) {
+	array := make([]any, 0, 4)
+	for dec.PeekKind() != ']' {
+		value, err := readJSONValue(dec)
+		if err != nil {
+			return nil, err
+		}
+		array = append(array, value)
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	return array, nil
 }

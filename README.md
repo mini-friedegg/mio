@@ -52,6 +52,29 @@ func main() {
 }
 ```
 
+## 옵션
+
+조회·전송 메서드는 마지막 인자로 옵션을 받습니다. `CallOption`은 조회·실행 쪽, `SendOption`은 전송 쪽이고, `WithContext(ctx)`가 반환하는 값은 두 인터페이스와 `KakaoLinkSendOption`을 모두 만족합니다. 그래서 `context` 하나만 넘길 때도 메서드마다 다른 이름을 쓸 필요가 없습니다.
+
+```go
+c.Reply("안녕", mio.WithContext(ctx), mio.WithThread(threadID))
+c.Reply("다른 방", mio.WithTarget("내 채팅방"))
+ch.SendMedia("./a.png", mio.WithMediaMode(mio.MediaSingle))
+bot.GetChannel("내 채팅방", mio.WithContext(ctx))
+c.GetRecentChats(mio.WithCount(10))
+c.GetChatLog(0, mio.WithLimit(50))
+```
+
+| 옵션 | 받는 곳 | 설명 |
+| --- | --- | --- |
+| `WithContext(ctx)` | `CallOption`·`SendOption` | 호출에 쓸 `context.Context` |
+| `WithThread(threadID)` | `CallOption`·`SendOption` | 스레드 ID (0이면 스레드 없이) |
+| `WithTarget(방)` | `SendOption` | 받는 방을 이름·ID로 바꿈 |
+| `WithMediaMode(mode)` | `SendOption` | `MediaSingle`·`MediaMultiple` |
+| `WithMessageID(id)` | `CallOption` | 읽음·안 읽음 기준 메시지 |
+| `WithCount(n)` | `CallOption` | 가져올 개수 (`GetRecentChats`·`GetPrevChat`·`GetNextChat`) |
+| `WithLimit(n)` | `CallOption` | `GetChatLog` 개수 |
+
 ## API
 
 ### Bot
@@ -60,9 +83,9 @@ func main() {
 - `OnE(이벤트, handler) error` — `On`과 같지만 panic 대신 error를 돌려줍니다.
 - `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `OnPanic`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
 - `Start(ctx)` / `Close()` — 수신 시작과 종료
-- `GetChannel(이름·ID) (*Channel, error)`, `GetChannelContext(ctx, 이름·ID) (*Channel, error)`, `GetChannels`, `GetAllChannels`
-- `Reply(방, 본문, threadID...)`, `ReplyContext(ctx, ...)`, `ReplyMarkdown(방, 본문)`, `ReplyRawMarkdown(방, 본문, richText)`와 각 `*Context` 버전
-- `Client()`, `GetAot()`, `KakaoLink()`
+- `GetChannel(이름·ID, 옵션...) (*Channel, error)`, `GetChannels(이름·ID, 옵션...)`, `GetAllChannels(옵션...)`
+- `Reply(방, 본문, 옵션...)`, `ReplyMarkdown(방, 본문, 옵션...)`, `ReplyRawMarkdown(방, 본문, richText, 옵션...)`
+- `Client()`, `GetAot(옵션...)`, `Commands()`, `KakaoLink(appKey, origin)`
 
 ### 핸들러
 
@@ -85,14 +108,22 @@ bot.Command("핑", func(c *mio.ChatContext) error { return c.Reply("퐁") })
 
 - 필드: `ID`, `ThreadID`, `Channel`, `User`, `Message`, `Command`, `Param`, `Args`, `Attachment`, `Raw`
 - 컨텍스트: `Context()` — 핸들러에 전달된 `context.Context`(없으면 `context.Background()`)
-- 응답: `Reply(본문, threadID...)`, `ReplyTo(방, 본문, threadID...)`, `ReplyMarkdown(본문)`, `ReplyMarkdownTo(방, 본문)`, `ReplyRawMarkdown(본문, richText)`, `ReplyRawMarkdownTo(방, 본문, richText)`, `ReplyMedia`, `ReplyImage`와 각 `*Context(ctx, ...)` 버전
-- 조회: `GetSource`, `GetPrevChat`, `GetNextChat`, `GetThreadChats`, `GetReadMembers`, `GetUnreadMembers`, `GetMentions`, `GetProfileImageURL`와 각 `*Context(ctx, ...)` 버전
+- 응답: `Reply(본문, 옵션...)`, `ReplyMarkdown(본문, 옵션...)`, `ReplyRawMarkdown(본문, richText, 옵션...)`, `ReplyMedia(input, 옵션...)`, `ReplyImage(source, 미디어 옵션...)`, `ReplyImageBytes(name, data)`
+- 조회: `GetSource(옵션...)`, `GetPrevChat(옵션...)`, `GetNextChat(옵션...)`, `GetThreadChats(옵션...)`, `GetReadMembers(옵션...)`, `GetUnreadMembers(옵션...)`, `GetMentions(옵션...)`, `GetProfileImageURL(옵션...)`
 - 판별: `IsNormal`, `IsPhoto`, `IsVideo`, `IsAudio`, `IsFile`, `IsReply`, `IsMultiPhoto`, `IsEmoticon`, `IsMention`
+
+다른 방은 `WithTarget`, 다른 스레드는 `WithThread`로 지정합니다.
+
+```go
+c.Reply("이 방에", mio.WithThread(threadID))
+c.Reply("저 방에", mio.WithTarget("내 채팅방"))
+users, _ := c.GetMentions(mio.WithContext(ctx))
+```
 
 ### Channel
 
-- `Send`, `SendMedia`, `SendImage`, `Reply(본문, threadID...)`, `ReplyTo(방, 본문, threadID...)`, `MarkAsRead`, `Enter`와 각 `*Context(ctx, ...)` 버전
-- `GetInfo`, `GetMembers`, `GetMemberIDs`, `GetUser`, `GetRecentChats`, `GetChatLog`와 각 `*Context(ctx, ...)` 버전
+- `Send(text, 옵션...)`, `SendMedia(input, 옵션...)`, `SendImage(source, 미디어 옵션...)`, `SendKakaoLink(appKey, origin, templateID, args, 옵션...)`
+- `MarkAsRead(옵션...)`, `Enter(옵션...)`, `GetInfo(옵션...)`, `GetMembers(옵션...)`, `GetMemberIDs(옵션...)`, `GetUser(id, 옵션...)`, `GetBot(옵션...)`, `GetMessage(id, 옵션...)`, `GetRecentChats(옵션...)`, `GetChatLog(sinceID, 옵션...)`, `GetThreadChats(threadID, 옵션...)`, `GetReadMembers(messageID, 옵션...)`, `GetUnreadMembers(messageID, 옵션...)`
 
 ### Client
 
@@ -119,7 +150,7 @@ _ = ch
 - `ErrChannelNoClient` — 방이 클라이언트에 묶이지 않음
 - `ErrInvalidChannelID` — 방 ID가 0
 - `ErrEmptyTarget` — 방 이름이 비어 있음
-- `ErrChannelNotFound` — 그 이름의 고간이 없음
+- `ErrChannelNotFound` — 그 이름의 방이 없음
 - `ErrKakaoLinkNotInitialized`·`ErrKakaoLinkLogin`·`ErrKakaoLink2FA`·`ErrKakaoLinkReceiverNotFound`·`ErrKakaoLinkSend`
 
 ### 마크다운
@@ -131,11 +162,10 @@ c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 
 rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
 c.ReplyRawMarkdown("굵게 기울임", rich)
+c.ReplyMarkdown("**굵게**", mio.WithTarget("내 채팅방"))
 ```
 
-두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다.
-
-`ChatContext`는 현재 방으로 `ReplyMarkdown(본문)`·`ReplyRawMarkdown(본문, richText)`, 다른 방으로는 `ReplyMarkdownTo(방, 본문)`·`ReplyRawMarkdownTo(방, 본문, richText)`입니다. `Bot`은 첫 인자가 방이고 `ReplyMarkdown(방, 본문)`·`ReplyRawMarkdown(방, 본문, richText)`입니다. 방은 방 이름(`string`)이나 방 ID(`int64`)를 그대로 넘깁니다.
+두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다. `WithThread`는 마크다운 전송에 적용되지 않습니다(인텐트에 스레드 필드가 없음).
 
 ### 피드
 
@@ -155,6 +185,26 @@ bot.OnPanic(func(info *mio.PanicInfo) {
 ```
 
 `PanicInfo`는 `Where`(패닉이 난 곳: `"chat handler"`, `"command handler"` 등), `Value`(recover() 값), `Stack`(`debug.Stack()`)입니다. 패닉 핸들러가 error를 돌려주면 로그로 남기고, 핸들러 자신이 panic해도 봇은 죽지 않습니다.
+
+## 성능
+
+v0.1.21에서 핫패스를 실측으로 고쳤습니다. 같은 머신(Intel N100), `GOEXPERIMENT=jsonv2 go test ./arisa -bench . -benchmem -benchtime=200ms -count=3` 중앙값입니다.
+
+| 벤치마크 | Before (v0.1.20) | After (v0.1.21) |
+| --- | --- | --- |
+| 메시지 디스패치 (`dispatchMessage`) | 1628 ns/op · 924 B/op · 12 allocs/op | 1380 ns/op · 812 B/op · 7 allocs/op |
+| 핸들러 체인 구성 (`handle`) | 208.5 ns/op · 96 B/op · 5 allocs/op | 66.9 ns/op · 0 B/op · 0 allocs/op |
+| 명령어 매칭 (`matchCommand`) | 111.1 ns/op · 48 B/op · 1 allocs/op | 54.1 ns/op · 0 B/op · 0 allocs/op |
+| JSON 행 파싱 (`decodeJSON`) | 11.4 µs/op · 5572 B/op · 65 allocs/op | 5.3 µs/op · 2992 B/op · 55 allocs/op |
+| 첨부 JSON (`Attachment.ToJSON`) | 8.7 µs/op · 2489 B/op · 49 allocs/op | 6.4 µs/op · 1321 B/op · 29 allocs/op |
+| 이벤트 변환 (`messageFromProto`) | 8.7 µs/op · 4332 B/op · 59 allocs/op | 2.9 µs/op · 2720 B/op · 39 allocs/op |
+| 멘션 ID (`MentionIDs`) | 4.1 µs/op · 320 B/op · 16 allocs/op | 69 ns/op · 8 B/op · 1 allocs/op |
+| 멘션 판별 (`IsMention`) | 4.1 µs/op · 320 B/op · 16 allocs/op | 103 ns/op · 8 B/op · 1 allocs/op |
+| 방 행 변환 (`channelFromRow`) | 13.7 µs/op · 5511 B/op · 79 allocs/op | 5.5 µs/op · 3840 B/op · 64 allocs/op |
+| ID 배열 파싱 (`parseJSONInt64Array`) | 500 ns/op · 128 B/op · 5 allocs/op | 240 ns/op · 96 B/op · 2 allocs/op |
+| richText JSON (`richTextJSON`) | 2.7 µs/op · 1576 B/op · 25 allocs/op | 1.6 µs/op · 744 B/op · 10 allocs/op |
+
+핸들러 체인은 등록이 바뀔 때만 다시 만들고 메시지마다 재사용하며, `recoverPanic`은 정상 경로에서 0 alloc입니다.
 
 ## 라이선스
 

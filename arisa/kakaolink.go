@@ -57,23 +57,44 @@ const (
 )
 
 type kakaoLinkSendConfig struct {
+	ctx            context.Context
 	searchExact    bool
 	searchFrom     KakaoLinkSearchFrom
 	searchRoomType KakaoLinkSearchRoomType
 }
 
-type KakaoLinkSendOption func(*kakaoLinkSendConfig)
+type KakaoLinkSendOption interface {
+	applyKakaoLinkSend(*kakaoLinkSendConfig)
+}
+
+type kakaoLinkSearchExactOption bool
+
+func (o kakaoLinkSearchExactOption) applyKakaoLinkSend(c *kakaoLinkSendConfig) {
+	c.searchExact = bool(o)
+}
 
 func WithKakaoLinkSearchExact(exact bool) KakaoLinkSendOption {
-	return func(c *kakaoLinkSendConfig) { c.searchExact = exact }
+	return kakaoLinkSearchExactOption(exact)
+}
+
+type kakaoLinkSearchFromOption KakaoLinkSearchFrom
+
+func (o kakaoLinkSearchFromOption) applyKakaoLinkSend(c *kakaoLinkSendConfig) {
+	c.searchFrom = KakaoLinkSearchFrom(o)
 }
 
 func WithKakaoLinkSearchFrom(from KakaoLinkSearchFrom) KakaoLinkSendOption {
-	return func(c *kakaoLinkSendConfig) { c.searchFrom = from }
+	return kakaoLinkSearchFromOption(from)
+}
+
+type kakaoLinkSearchRoomTypeOption KakaoLinkSearchRoomType
+
+func (o kakaoLinkSearchRoomTypeOption) applyKakaoLinkSend(c *kakaoLinkSendConfig) {
+	c.searchRoomType = KakaoLinkSearchRoomType(o)
 }
 
 func WithKakaoLinkSearchRoomType(roomType KakaoLinkSearchRoomType) KakaoLinkSendOption {
-	return func(c *kakaoLinkSendConfig) { c.searchRoomType = roomType }
+	return kakaoLinkSearchRoomTypeOption(roomType)
 }
 
 type KakaoLink struct {
@@ -124,17 +145,12 @@ func (k *KakaoLink) resetSession() {
 	k.sessionMu.Unlock()
 }
 
-func (k *KakaoLink) Init() error {
-	return k.InitContext(context.Background())
-}
-
-func (k *KakaoLink) InitContext(ctx context.Context) error {
+func (k *KakaoLink) Init(opts ...CallOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	cfg := newCallConfig(opts)
+	ctx := cfg.context(nil)
 
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -149,15 +165,8 @@ func (k *KakaoLink) InitContext(ctx context.Context) error {
 }
 
 func (k *KakaoLink) Send(receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
-	return k.SendContext(context.Background(), receiverName, templateID, templateArgs, opts...)
-}
-
-func (k *KakaoLink) SendContext(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 
 	k.mu.Lock()
@@ -174,9 +183,10 @@ func (k *KakaoLink) SendContext(ctx context.Context, receiverName string, templa
 	}
 	for _, opt := range opts {
 		if opt != nil {
-			opt(&cfg)
+			opt.applyKakaoLinkSend(&cfg)
 		}
 	}
+	ctx := orBackground(cfg.ctx)
 	if strings.TrimSpace(receiverName) == "" {
 		return fmt.Errorf("%w: receiver name is empty", ErrKakaoLinkReceiverNotFound)
 	}
@@ -206,13 +216,13 @@ func (ch *Channel) SendKakaoLink(appKey, origin string, templateID int64, templa
 	if ch.client == nil {
 		return ErrChannelNoClient
 	}
-	k := ch.client.kakaoLink(appKey, origin)
 	ctx, cancel := context.WithTimeout(context.Background(), kakaoLinkTimeout)
 	defer cancel()
-	if err := k.InitContext(ctx); err != nil {
+	k := ch.client.kakaoLink(appKey, origin)
+	if err := k.Init(WithContext(ctx)); err != nil {
 		return err
 	}
-	return k.SendContext(ctx, ch.Name, templateID, templateArgs, opts...)
+	return k.Send(ch.Name, templateID, templateArgs, append(opts, WithContext(ctx))...)
 }
 
 type kakaoLinkPickerData struct {

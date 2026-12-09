@@ -3,7 +3,6 @@ package arisa
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -162,6 +161,7 @@ func (b *Bot) OnDelete[T DeleteFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.deleteHandlers = append(b.deleteHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -171,6 +171,7 @@ func (b *Bot) OnJoin[T JoinFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.joinHandlers = append(b.joinHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -180,6 +181,7 @@ func (b *Bot) OnLeave[T LeaveFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.leaveHandlers = append(b.leaveHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -189,6 +191,7 @@ func (b *Bot) OnKick[T KickFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.kickHandlers = append(b.kickHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -198,6 +201,7 @@ func (b *Bot) OnInvite[T InviteFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.inviteHandlers = append(b.inviteHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -207,6 +211,7 @@ func (b *Bot) OnRevised[T RevisedFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.revisedHandlers = append(b.revisedHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -216,6 +221,7 @@ func (b *Bot) OnPanic[T PanicFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.panicHandlers = append(b.panicHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -230,15 +236,14 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 		parent = context.Background()
 	}
 
-	b.regMu.RLock()
-	feedHandlers := slices.Clone(b.feedHandlers)
-	deleteHandlers := slices.Clone(b.deleteHandlers)
-	joinHandlers := slices.Clone(b.joinHandlers)
-	leaveHandlers := slices.Clone(b.leaveHandlers)
-	kickHandlers := slices.Clone(b.kickHandlers)
-	inviteHandlers := slices.Clone(b.inviteHandlers)
-	revisedHandlers := slices.Clone(b.revisedHandlers)
-	b.regMu.RUnlock()
+	state := b.snapshot()
+	feedHandlers := state.feed
+	deleteHandlers := state.deletes
+	joinHandlers := state.joins
+	leaveHandlers := state.leaves
+	kickHandlers := state.kicks
+	inviteHandlers := state.invites
+	revisedHandlers := state.revised
 
 	feed.Channel = bindChannel(b.client, b, feed.Channel)
 

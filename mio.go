@@ -1,7 +1,6 @@
 package mio
 
 import (
-	"context"
 	"time"
 
 	"google.golang.org/grpc"
@@ -17,6 +16,8 @@ type (
 	EventStream    = arisa.EventStream
 	Bot            = arisa.Bot
 	BotOption      = arisa.BotOption
+	CallOption     = arisa.CallOption
+	SendOption     = arisa.SendOption
 	CommandOption  = arisa.CommandOption
 	CommandInfo    = arisa.CommandInfo
 	ChatContext    = arisa.ChatContext
@@ -170,8 +171,17 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 	return arisa.PrepareMedia(source, opts...)
 }
 
-func PrepareMediaContext(ctx context.Context, source string, opts ...MediaOption) (MediaFile, error) {
-	return arisa.PrepareMediaContext(ctx, source, opts...)
+var (
+	WithContext   = arisa.WithContext
+	WithThread    = arisa.WithThread
+	WithMessageID = arisa.WithMessageID
+	WithCount     = arisa.WithCount
+	WithLimit     = arisa.WithLimit
+	WithMediaMode = arisa.WithMediaMode
+)
+
+func WithTarget[T Target](target T) SendOption {
+	return arisa.WithTarget(target)
 }
 
 func PrepareMediaBytes(data []byte, opts ...MediaOption) MediaFile {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	jsonv2 "encoding/json/v2"
@@ -168,11 +169,31 @@ type Bot struct {
 	seenOrder []int64
 	watermark int64
 
+	gen   atomic.Uint64
+	state atomic.Pointer[botState]
+
 	closed    chan struct{}
 	closeOnce sync.Once
 
 	streamMu sync.Mutex
 	stream   *EventStream
+}
+
+type botState struct {
+	gen          uint64
+	handler      Handler
+	commands     []*command
+	triggers     map[string]*command
+	chatHandlers []Handler
+	middlewares  []Middleware
+	feed         []FeedHandler
+	deletes      []DeleteHandler
+	joins        []JoinHandler
+	leaves       []LeaveHandler
+	kicks        []KickHandler
+	invites      []InviteHandler
+	revised      []RevisedHandler
+	panics       []PanicHandler
 }
 
 type cooldownKey struct {
@@ -213,74 +234,59 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 
 func (b *Bot) Client() *Client { return b.client }
 
-func (b *Bot) GetChannel[T Target](target T) (*Channel, error) {
-	return b.GetChannelContext(context.Background(), target)
-}
-
-func (b *Bot) GetChannelContext[T Target](ctx context.Context, target T) (*Channel, error) {
+func (b *Bot) GetChannel[T Target](target T, opts ...CallOption) (*Channel, error) {
 	if b == nil {
 		return nil, ErrNoClient
 	}
-	return resolveChannel(ctx, b.client, b, target)
+	cfg := newCallConfig(opts)
+	return resolveChannel(cfg.context(nil), b.client, b, target)
 }
 
-func (b *Bot) GetChannels[T Target](target T) ([]*Channel, error) {
-	return b.GetChannelsContext(context.Background(), target)
-}
-
-func (b *Bot) GetChannelsContext[T Target](ctx context.Context, target T) ([]*Channel, error) {
+func (b *Bot) GetChannels[T Target](target T, opts ...CallOption) ([]*Channel, error) {
 	if b == nil {
 		return nil, ErrNoClient
 	}
-	return resolveChannels(ctx, b.client, b, target)
+	cfg := newCallConfig(opts)
+	return resolveChannels(cfg.context(nil), b.client, b, target)
 }
 
-func (b *Bot) Reply[T Target](target T, text string, threadID ...int64) error {
-	return b.ReplyContext(context.Background(), target, text, threadID...)
-}
-
-func (b *Bot) ReplyContext[T Target](ctx context.Context, target T, text string, threadID ...int64) error {
+func (b *Bot) Reply[T Target](target T, text string, opts ...SendOption) error {
 	if b == nil {
 		return ErrNoClient
 	}
-	ch, err := resolveChannel(ctx, b.client, b, target)
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(nil)
+	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
 	if err != nil {
 		return err
 	}
-	return replyToChannel(ctx, b.client, ch.ID, text, firstThreadID(threadID))
+	return replyToChannel(ctx, b.client, channelID, text, cfg.threadID(0))
 }
 
-func (b *Bot) ReplyMarkdown[T Target](target T, text string) error {
-	return b.ReplyMarkdownContext(context.Background(), target, text)
-}
-
-func (b *Bot) ReplyMarkdownContext[T Target](ctx context.Context, target T, text string) error {
+func (b *Bot) ReplyMarkdown[T Target](target T, text string, opts ...SendOption) error {
 	if b == nil {
 		return ErrNoClient
 	}
-	return markdownToTarget(ctx, b.client, b, target, text)
-}
-
-func (b *Bot) ReplyRawMarkdown[T Target](target T, text string, rich RichText) error {
-	return b.ReplyRawMarkdownContext(context.Background(), target, text, rich)
-}
-
-func (b *Bot) ReplyRawMarkdownContext[T Target](ctx context.Context, target T, text string, rich RichText) error {
-	if b == nil {
-		return ErrNoClient
-	}
-	return rawMarkdownToTarget(ctx, b.client, b, target, text, rich)
-}
-
-func replyToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string, threadID int64) error {
-	if c == nil {
-		return ErrNoClient
-	}
-	ch, err := resolveChannel(ctx, c, b, target)
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(nil)
+	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
 	if err != nil {
 		return err
 	}
-	return replyToChannel(ctx, c, ch.ID, text, threadID)
+	return sendMarkdown(ctx, channelID, text)
+}
+
+func (b *Bot) ReplyRawMarkdown[T Target](target T, text string, rich RichText, opts ...SendOption) error {
+	if b == nil {
+		return ErrNoClient
+	}
+	cfg := newSendConfig(opts)
+	ctx := cfg.context(nil)
+	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
+	if err != nil {
+		return err
+	}
+	return sendRawMarkdown(ctx, channelID, text, rich)
 }
 
 func resolveChannel[T Target](ctx context.Context, c *Client, b *Bot, target T) (*Channel, error) {
@@ -516,15 +522,12 @@ func rowString(row map[string]any, key string) string {
 	return s
 }
 
-func (b *Bot) GetAot() (*Aot, error) {
-	return b.GetAotContext(context.Background())
-}
-
-func (b *Bot) GetAotContext(ctx context.Context) (*Aot, error) {
+func (b *Bot) GetAot(opts ...CallOption) (*Aot, error) {
 	if b == nil || b.client == nil {
 		return nil, ErrNoClient
 	}
-	ctx, cancel := withTimeout(ctx, 10*time.Second)
+	cfg := newCallConfig(opts)
+	ctx, cancel := withTimeout(cfg.context(nil), 10*time.Second)
 	defer cancel()
 	return b.client.GetAot(ctx)
 }
@@ -536,6 +539,7 @@ func (b *Bot) Use[T MiddlewareFunc](mw T) *Bot {
 	b.regMu.Lock()
 	b.middlewares = append(b.middlewares, Middleware(mw))
 	b.regMu.Unlock()
+	b.gen.Add(1)
 	return b
 }
 
@@ -554,6 +558,7 @@ func (b *Bot) Command[T ChatFunc](trigger string, handler T, opts ...CommandOpti
 	b.regMu.Lock()
 	b.commands = append(b.commands, cmd)
 	b.regMu.Unlock()
+	b.gen.Add(1)
 	return b
 }
 
@@ -562,6 +567,7 @@ func (b *Bot) OnChat[T ChatFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.chatHandlers = append(b.chatHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -571,6 +577,7 @@ func (b *Bot) OnFeed[T FeedFunc](handler T) *Bot {
 		b.regMu.Lock()
 		b.feedHandlers = append(b.feedHandlers, h)
 		b.regMu.Unlock()
+		b.gen.Add(1)
 	}
 	return b
 }
@@ -923,10 +930,7 @@ func (b *Bot) recoverPanic(where string) {
 }
 
 func (b *Bot) notifyPanic(info *PanicInfo) {
-	b.regMu.RLock()
-	handlers := slices.Clone(b.panicHandlers)
-	b.regMu.RUnlock()
-	for _, h := range handlers {
+	for _, h := range b.snapshot().panics {
 		b.runPanicHandler(h, info)
 	}
 }
@@ -948,18 +952,61 @@ func (b *Bot) runHandler(h Handler, c *ChatContext) (err error) {
 }
 
 func (b *Bot) handle() Handler {
+	return b.snapshot().handler
+}
+
+func (b *Bot) snapshot() *botState {
+	gen := b.gen.Load()
+	if state := b.state.Load(); state != nil && state.gen == gen {
+		return state
+	}
+
 	b.regMu.RLock()
-	chatHandlers := slices.Clone(b.chatHandlers)
-	middlewares := slices.Clone(b.middlewares)
+	state := &botState{
+		gen:          gen,
+		chatHandlers: slices.Clone(b.chatHandlers),
+		middlewares:  slices.Clone(b.middlewares),
+		commands:     slices.Clone(b.commands),
+		feed:         slices.Clone(b.feedHandlers),
+		deletes:      slices.Clone(b.deleteHandlers),
+		joins:        slices.Clone(b.joinHandlers),
+		leaves:       slices.Clone(b.leaveHandlers),
+		kicks:        slices.Clone(b.kickHandlers),
+		invites:      slices.Clone(b.inviteHandlers),
+		revised:      slices.Clone(b.revisedHandlers),
+		panics:       slices.Clone(b.panicHandlers),
+	}
 	b.regMu.RUnlock()
 
+	state.triggers = triggerTable(state.commands)
+	state.handler = b.compose(state)
+	b.state.Store(state)
+	return state
+}
+
+func triggerTable(commands []*command) map[string]*command {
+	table := make(map[string]*command, len(commands)*2)
+	for _, cmd := range commands {
+		if _, ok := table[cmd.trigger]; !ok {
+			table[cmd.trigger] = cmd
+		}
+		for _, alias := range cmd.aliases {
+			if _, ok := table[alias]; !ok {
+				table[alias] = cmd
+			}
+		}
+	}
+	return table
+}
+
+func (b *Bot) compose(state *botState) Handler {
 	core := func(c *ChatContext) error {
-		for _, h := range chatHandlers {
+		for _, h := range state.chatHandlers {
 			if err := b.runHandler(h, c); err != nil {
 				b.logf("[go-arisa] chat handler error: %v", err)
 			}
 		}
-		cmd := b.matchCommand(c)
+		cmd := b.matchCommand(c, state.triggers)
 		if cmd == nil {
 			return nil
 		}
@@ -974,15 +1021,15 @@ func (b *Bot) handle() Handler {
 		return b.runHandler(cmd.handler, c)
 	}
 
-	next := core
-	for i := len(middlewares) - 1; i >= 0; i-- {
-		mw, inner := middlewares[i], next
+	next := Handler(core)
+	for i := len(state.middlewares) - 1; i >= 0; i-- {
+		mw, inner := state.middlewares[i], next
 		next = func(c *ChatContext) error { return mw(c, inner) }
 	}
 	return next
 }
 
-func (b *Bot) matchCommand(c *ChatContext) *command {
+func (b *Bot) matchCommand(c *ChatContext, table map[string]*command) *command {
 	name := c.Command
 	if b.prefix != "" {
 		if !strings.HasPrefix(name, b.prefix) {
@@ -990,23 +1037,7 @@ func (b *Bot) matchCommand(c *ChatContext) *command {
 		}
 		name = strings.TrimPrefix(name, b.prefix)
 	}
-	name = strings.TrimSpace(name)
-
-	b.regMu.RLock()
-	commands := slices.Clone(b.commands)
-	b.regMu.RUnlock()
-
-	for _, cmd := range commands {
-		if cmd.trigger == name {
-			return cmd
-		}
-		for _, a := range cmd.aliases {
-			if a == name {
-				return cmd
-			}
-		}
-	}
-	return nil
+	return table[strings.TrimSpace(name)]
 }
 
 func (b *Bot) allowCooldown(c *ChatContext, cmd *command) bool {

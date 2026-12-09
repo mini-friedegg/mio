@@ -20,9 +20,13 @@ func replyToChannel(ctx context.Context, c *Client, channelID int64, text string
 	return c.Reply(ctx, channelID, text, threadID)
 }
 
-func firstThreadID(threadID []int64) int64 {
-	if len(threadID) == 0 {
-		return 0
+func botChannelID[T Target](ctx context.Context, c *Client, b *Bot, cfg *sendConfig, target T) (int64, error) {
+	if cfg.target != nil {
+		return cfg.channel(ctx, c, b, 0)
 	}
-	return threadID[0]
+	ch, err := resolveChannel(ctx, c, b, target)
+	if err != nil {
+		return 0, err
+	}
+	return ch.ID, nil
 }

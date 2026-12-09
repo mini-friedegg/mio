@@ -42,14 +42,15 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 	return "", nil
 }
 
-func (c *ChatContext) GetProfileImageURL() (string, error) {
-	return c.GetProfileImageURLContext(nil)
-}
-
-func (c *ChatContext) GetProfileImageURLContext(ctx context.Context) (string, error) {
+func (c *ChatContext) GetProfileImageURL(opts ...CallOption) (string, error) {
+	if c == nil {
+		return "", nil
+	}
+	cfg := newCallConfig(opts)
+	ctx := cfg.context(c.Context())
 	target := c.User
 	if c.IsReply() {
-		if src, err := c.GetSourceContext(ctx); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
+		if src, err := c.GetSource(WithContext(ctx)); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
 			target = src.User
 		}
 	}
@@ -58,9 +59,6 @@ func (c *ChatContext) GetProfileImageURLContext(ctx context.Context) (string, er
 	}
 	if c.client == nil {
 		return target.ProfileImageURL, nil
-	}
-	if ctx == nil {
-		ctx = c.Context()
 	}
 	return c.client.profileImageURL(ctx, target.ID)
 }
