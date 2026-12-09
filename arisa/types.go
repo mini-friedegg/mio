@@ -1,11 +1,12 @@
 package arisa
 
 import (
-	"encoding/json"
 	"fmt"
 	"mime"
 	"path/filepath"
 	"strings"
+
+	jsonv2 "encoding/json/v2"
 
 	arisav1 "github.com/mini-friedegg/mio/gen/arisa/v1"
 )
@@ -168,12 +169,8 @@ func (a Attachment) ToJSON(indent ...any) string {
 		return "{}"
 	}
 	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if step != "" {
-		enc.SetIndent("", step)
-	}
-	if err := enc.Encode(map[string]any(a)); err != nil {
+	enc := newJSONEncoder(&b, step)
+	if err := jsonv2.MarshalEncode(enc, map[string]any(a), jsonMarshalOptions); err != nil {
 		return "{}"
 	}
 	return strings.TrimRight(b.String(), "\n")
@@ -262,11 +259,11 @@ func (m *MessageEvent) attachmentInto(dst any, keys ...string) bool {
 	if raw == nil {
 		return false
 	}
-	b, err := json.Marshal(raw)
+	b, err := jsonv2.Marshal(raw, jsonMarshalOptions)
 	if err != nil {
 		return false
 	}
-	return json.Unmarshal(b, dst) == nil
+	return jsonv2.Unmarshal(b, dst, jsonUnmarshalOptions) == nil
 }
 
 func attachmentOf[T any](m *MessageEvent, keys ...string) *T {

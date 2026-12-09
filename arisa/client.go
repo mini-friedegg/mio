@@ -2,11 +2,11 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
+
+	jsonv2 "encoding/json/v2"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -304,7 +304,7 @@ func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map
 func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...any) ([]map[string]any, error) {
 	paramsJSON := "[]"
 	if len(params) > 0 {
-		b, err := json.Marshal(params)
+		b, err := jsonv2.Marshal(params, jsonMarshalOptions)
 		if err != nil {
 			return nil, fmt.Errorf("arisa: marshal query params: %w", err)
 		}
@@ -326,11 +326,13 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 
 	rows := make([]map[string]any, 0, len(res.GetRowsJson()))
 	for i, raw := range res.GetRowsJson() {
-		dec := json.NewDecoder(strings.NewReader(raw))
-		dec.UseNumber()
-		var row map[string]any
-		if err := dec.Decode(&row); err != nil {
+		value, err := decodeJSON([]byte(raw))
+		if err != nil {
 			return nil, fmt.Errorf("arisa: decode row %d: %w", i, err)
+		}
+		row, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("arisa: decode row %d: not a JSON object", i)
 		}
 		rows = append(rows, row)
 	}

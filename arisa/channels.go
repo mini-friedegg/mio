@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -174,10 +173,8 @@ func decodeJSONValue(raw string) any {
 	if raw == "" || raw == "null" {
 		return nil
 	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil {
+	value, err := decodeJSON([]byte(raw))
+	if err != nil {
 		return nil
 	}
 	return value

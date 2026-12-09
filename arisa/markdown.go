@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	jsonv2 "encoding/json/v2"
 )
 
 type RichText struct {
@@ -390,9 +391,8 @@ func attachmentJSON(attachment Attachment) (string, error) {
 		attachment = Attachment{"richText": attachment}
 	}
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any(attachment)); err != nil {
+	enc := newJSONEncoder(&buf, "")
+	if err := jsonv2.MarshalEncode(enc, map[string]any(attachment), jsonMarshalOptions); err != nil {
 		return "", fmt.Errorf("arisa: encode attachment: %w", err)
 	}
 	return strings.TrimRight(buf.String(), "\n"), nil

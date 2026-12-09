@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	jsonv2 "encoding/json/v2"
 )
 
 type Handler func(ctx *ChatContext) error
@@ -363,7 +364,7 @@ func metaHasName(raw, name string) bool {
 		Type    int    `json:"type"`
 		Content string `json:"content"`
 	}
-	if raw == "" || json.Unmarshal([]byte(raw), &items) != nil {
+	if raw == "" || jsonv2.Unmarshal([]byte(raw), &items, jsonUnmarshalOptions) != nil {
 		return false
 	}
 	for _, item := range items {
@@ -376,7 +377,7 @@ func metaHasName(raw, name string) bool {
 
 func friendHasName(raw string, friendNames map[int64]string, name string) bool {
 	var memberIDs []int64
-	if json.Unmarshal([]byte(raw), &memberIDs) != nil {
+	if jsonv2.Unmarshal([]byte(raw), &memberIDs, jsonUnmarshalOptions) != nil {
 		return false
 	}
 	for _, id := range memberIDs {

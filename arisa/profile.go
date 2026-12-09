@@ -2,7 +2,7 @@ package arisa
 
 import "context"
 
-func (c *Client) GetProfileImageURL(ctx context.Context, userID int64) (string, error) {
+func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, error) {
 	if userID == 0 {
 		return "", nil
 	}
@@ -55,7 +55,7 @@ func (c *ChatContext) GetProfileImageURL() (string, error) {
 	if c.client == nil {
 		return target.ProfileImageURL, nil
 	}
-	return c.client.GetProfileImageURL(c.Context(), target.ID)
+	return c.client.profileImageURL(c.Context(), target.ID)
 }
 
 func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query string, keys ...string) (string, error) {

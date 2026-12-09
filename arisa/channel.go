@@ -92,20 +92,6 @@ func (ch *Channel) ReplyTo(target any, message any) error {
 	return replyTo(ch.client, ch.bot, target, message)
 }
 
-func (ch *Channel) GetChannel(target any) *Channel {
-	if ch == nil {
-		return &Channel{lookupErr: errNilChannel}
-	}
-	return resolveChannel(ch.client, ch.bot, target)
-}
-
-func (ch *Channel) GetChannels(target any) []*Channel {
-	if ch == nil {
-		return []*Channel{{lookupErr: errNilChannel}}
-	}
-	return resolveChannels(ch.client, ch.bot, target)
-}
-
 func (ch *Channel) Send(message string, threadID ...int64) error {
 	return ch.call(func(ctx context.Context, c *Client) error {
 		return c.Reply(ctx, ch.ID, message, threadID...)
@@ -177,12 +163,6 @@ func (ch *Channel) GetUser(userID int64) (*User, error) {
 func (ch *Channel) GetBot() (*User, error) {
 	return callChannel(ch, func(ctx context.Context, c *Client) (*User, error) {
 		return c.GetBot(ctx, ch.ID)
-	})
-}
-
-func (ch *Channel) GetAot() (*Aot, error) {
-	return callChannel(ch, func(ctx context.Context, c *Client) (*Aot, error) {
-		return c.GetAot(ctx)
 	})
 }
 

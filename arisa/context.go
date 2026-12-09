@@ -2,10 +2,11 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+
+	jsonv2 "encoding/json/v2"
 )
 
 type ChatContext struct {
@@ -328,7 +329,7 @@ func parseJSONInt64Array(v any) []int64 {
 		return nil
 	}
 	var arr []int64
-	if err := json.Unmarshal([]byte(s), &arr); err != nil {
+	if err := jsonv2.Unmarshal([]byte(s), &arr, jsonUnmarshalOptions); err != nil {
 		return nil
 	}
 	return arr

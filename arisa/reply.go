@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -117,7 +116,7 @@ func replyInt64(v any) (int64, bool) {
 		return int64(n), true
 	case uint64:
 		return int64(n), true
-	case json.Number:
+	case JSONNumber:
 		id, err := n.Int64()
 		return id, err == nil
 	default:

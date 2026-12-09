@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	jsonv2 "encoding/json/v2"
 )
 
 const (
@@ -271,7 +272,7 @@ func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (stri
 		Code  int    `json:"code"`
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(body, &res); err != nil {
+	if err := jsonv2.Unmarshal(body, &res, jsonUnmarshalOptions); err != nil {
 		return "", fmt.Errorf("%w: decode tgt response: %v", ErrKakaoLinkLogin, err)
 	}
 	if res.Code != 0 || res.Token == "" {
@@ -298,11 +299,11 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	if templateArgs == nil {
 		templateArgs = map[string]any{}
 	}
-	validation, err := json.Marshal(map[string]any{
+	validation, err := jsonv2.Marshal(map[string]any{
 		"link_ver":      "4.0",
 		"template_id":   templateID,
 		"template_args": templateArgs,
-	})
+	}, jsonMarshalOptions)
 	if err != nil {
 		return nil, fmt.Errorf("%w: encode validation params: %v", ErrKakaoLinkSend, err)
 	}
@@ -364,7 +365,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	var payload struct {
 		Data kakaoLinkPickerData `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	if err := jsonv2.Unmarshal(raw, &payload, jsonUnmarshalOptions); err != nil {
 		return nil, fmt.Errorf("%w: decode picker data: %v", ErrKakaoLinkSend, err)
 	}
 	return &payload.Data, nil
@@ -418,7 +419,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 			} `json:"pageProps"`
 		} `json:"props"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(rest[:end])), &next); err != nil {
+	if err := jsonv2.Unmarshal([]byte(strings.TrimSpace(rest[:end])), &next, jsonUnmarshalOptions); err != nil {
 		return "", fmt.Errorf("%w: decode next data: %v", ErrKakaoLink2FA, err)
 	}
 
@@ -434,7 +435,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 		return "", err
 	}
 
-	pollBody, err := json.Marshal(map[string]string{"_csrf": csrf, "token": token})
+	pollBody, err := jsonv2.Marshal(map[string]string{"_csrf": csrf, "token": token}, jsonMarshalOptions)
 	if err != nil {
 		return "", fmt.Errorf("%w: encode poll body: %v", ErrKakaoLink2FA, err)
 	}
@@ -448,7 +449,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 	var poll struct {
 		Status *int `json:"status"`
 	}
-	if err := json.Unmarshal(data, &poll); err != nil {
+	if err := jsonv2.Unmarshal(data, &poll, jsonUnmarshalOptions); err != nil {
 		return "", fmt.Errorf("%w: decode poll response: %v", ErrKakaoLink2FA, err)
 	}
 	if poll.Status != nil && *poll.Status != 0 {
@@ -489,7 +490,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 		ClientID            string `json:"client_id"`
 		AdditionalAuthToken string `json:"additionalAuthToken"`
 	}
-	if err := json.Unmarshal([]byte(options), &parsed); err != nil {
+	if err := jsonv2.Unmarshal([]byte(options), &parsed, jsonUnmarshalOptions); err != nil {
 		return fmt.Errorf("%w: decode options: %v", ErrKakaoLink2FA, err)
 	}
 
@@ -513,7 +514,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 	var confirmed struct {
 		Status *int `json:"status"`
 	}
-	if err := json.Unmarshal(body, &confirmed); err != nil {
+	if err := jsonv2.Unmarshal(body, &confirmed, jsonUnmarshalOptions); err != nil {
 		return fmt.Errorf("%w: decode confirm response: %v", ErrKakaoLink2FA, err)
 	}
 	if confirmed.Status != nil && *confirmed.Status != 0 {
@@ -536,7 +537,7 @@ func betweenKakaoLink(s, start, end string) (string, bool) {
 }
 
 func (k *KakaoLink) sendPicker(ctx context.Context, appKey, shortKey, checksum, csrf string, receiver map[string]any) error {
-	receiverJSON, err := json.Marshal(receiver)
+	receiverJSON, err := jsonv2.Marshal(receiver, jsonMarshalOptions)
 	if err != nil {
 		return fmt.Errorf("%w: encode receiver: %v", ErrKakaoLinkSend, err)
 	}

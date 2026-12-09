@@ -2,10 +2,11 @@ package arisa
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+
+	jsonv2 "encoding/json/v2"
 )
 
 type DeleteContext struct {
@@ -303,7 +304,7 @@ func leaveKickFromPayload(plain string, userID int64) (kicked bool, found bool) 
 			UserID int64 `json:"userId"`
 		} `json:"member"`
 	}
-	if err := json.Unmarshal([]byte(plain), &payload); err != nil {
+	if err := jsonv2.Unmarshal([]byte(plain), &payload, jsonUnmarshalOptions); err != nil {
 		return false, false
 	}
 	if payload.FeedType != 2 || payload.Member.UserID != userID {
@@ -320,7 +321,7 @@ func decryptChatLog(ctx context.Context, c *Client, ciphertext string, meta any,
 		enc uint32
 	)
 	if s, ok := meta.(string); ok && s != "" {
-		if err := json.Unmarshal([]byte(s), &m); err != nil {
+		if err := jsonv2.Unmarshal([]byte(s), &m, jsonUnmarshalOptions); err != nil {
 			return "", fmt.Errorf("arisa: decode chat_logs metadata: %w", err)
 		}
 		enc = m.Enc

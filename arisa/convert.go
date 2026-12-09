@@ -1,7 +1,6 @@
 package arisa
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -95,11 +94,10 @@ func messageFromProto(m *arisav1.MessageEvent) *MessageEvent {
 	}
 
 	if raw := strings.TrimSpace(me.AttachmentRaw); raw != "" && raw != "null" {
-		dec := json.NewDecoder(strings.NewReader(raw))
-		dec.UseNumber()
-		var att Attachment
-		if err := dec.Decode(&att); err == nil {
-			me.Attachment = att
+		if value, err := decodeJSON([]byte(raw)); err == nil {
+			if att, ok := value.(map[string]any); ok {
+				me.Attachment = att
+			}
 		}
 	}
 
@@ -179,7 +177,7 @@ func toInt64(v any) int64 {
 		return int64(n)
 	case float64:
 		return int64(n)
-	case json.Number:
+	case JSONNumber:
 		if i, err := n.Int64(); err == nil {
 			return i
 		}

@@ -212,13 +212,13 @@ bot.Command("핑", func(c *mio.ChatContext) error {
         <p>핸들러 타입이 맞지 않거나 모르는 이벤트 이름이면 panic이 납니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
 
         <h3 id="bot-channels">방 찾기·보내기</h3>
-        <pre><code data-lang="go">ch := bot.GetChannel("테스트 1012") // 이름 또는 ID
+        <pre><code data-lang="go">ch := bot.GetChannel("내 채팅방") // 이름 또는 ID
 if err := ch.Err(); err != nil {
     log.Fatal(err)
 }
 ch.Send("안녕하세요")
 
-bot.Reply("테스트 1012", "안녕하세요") // 핸들러 밖에서도
+bot.Reply("내 채팅방", "안녕하세요") // 핸들러 밖에서도
 bot.ReplyToID(123456789, "안녕하세요")</code></pre>
         <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels</code>입니다.</p>
 
@@ -247,8 +247,8 @@ bot.ReplyToID(123456789, "안녕하세요")</code></pre>
         <h3 id="chat-reply">응답</h3>
         <pre><code data-lang="go">c.Reply("텍스트")                 // 이 방
 c.Reply("텍스트", threadID)       // 스레드
-c.Reply("테스트 1012", "텍스트")   // 다른 방
-c.ReplyMedia("./급식.png")        // 이미지·파일</code></pre>
+c.Reply("내 채팅방", "텍스트")   // 다른 방
+c.ReplyMedia("./image.png")        // 이미지·파일</code></pre>
 
         <h3 id="chat-query">조회</h3>
         <pre><code data-lang="go">if src, _ := c.GetSource(); src != nil { // 답장이면 원본
@@ -260,7 +260,7 @@ prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
 
       <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage Reply MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
         <h2 id="channel">Channel</h2>
-        <p>방 하나입니다. <code>GetChannel</code>·<code>GetChannels</code>·<code>GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
+        <p>방 하나입니다. <code>Bot.GetChannel</code>·<code>Bot.GetChannels</code>·<code>Bot.GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
         <pre><code data-lang="go">ch := bot.GetChannel(123456789)
 if err := ch.Err(); err != nil {
     log.Fatal(err)
@@ -287,9 +287,9 @@ backlog, _ := ch.GetChatLog(0, 50) // sinceID 이후 50개</code></pre>
         <pre><code data-lang="go">c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 
 rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
-c.ReplyRawMarkdown("테스트 1012", "굵게", rich)
+c.ReplyRawMarkdown("내 채팅방", "굵게", rich)
 c.ReplyRawMarkdown(c.Channel.ID, "굵게", rich, 42)
-bot.ReplyRawMarkdown("테스트 1012", "굵게", mio.Attachment{"richText": rich})</code></pre>
+bot.ReplyRawMarkdown("내 채팅방", "굵게", mio.Attachment{"richText": rich})</code></pre>
         <p><code>richText</code>에는 <code>mio.RichText</code>·<code>*mio.RichText</code>·<code>mio.Attachment</code>·<code>map[string]any</code>·<code>nil</code>을 넘깁니다. <code>nil</code>이면 본문만 보냅니다.</p>
         <p><code>ReplyRawMarkdown</code>의 첫 인자는 항상 방(<code>target</code>)이고, <code>ChatContext</code>에서 <code>nil</code>을 넘기면 현재 방입니다. 맨 뒤에는 <code>threadID</code>를 하나 더 넘길 수 있는데, 정수 타입인지만 확인하고 방에 그대로 보냅니다.</p>
         <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다. 백틱은 서식 표식이 아니라 글자 그대로 남습니다.</p>
@@ -320,16 +320,16 @@ if err := kl.Init(); err != nil { // 카톡 세션 로그인
     log.Fatal(err)
 }
 
-err := kl.Send("테스트 1012", 12345, map[string]any{
-    "title": "오늘 브리핑",
-    "desc":  "급식과 시간표",
+err := kl.Send("내 채팅방", 12345, map[string]any{
+    "title": "공지",
+    "desc":  "공지 내용",
 })</code></pre>
         <p>수신자는 이름으로 찾고 기본은 완전 일치입니다. <code>Channel.SendKakaoLink</code>는 방 이름을 수신자로 써서 <code>Init</code>과 <code>Send</code>를 한 번에 합니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="미디어 media PrepareMedia MediaFile MediaSingle MediaMultiple 이미지 파일 전송">
         <h2 id="media">미디어</h2>
-        <pre><code data-lang="go">c.ReplyMedia("./급식.png")                // 경로
+        <pre><code data-lang="go">c.ReplyMedia("./image.png")                // 경로
 c.ReplyMedia("https://example.com/x.jpg") // URL
 c.ReplyMedia([]string{"a.png", "b.png"})  // 여러 개
 c.ReplyImageBytes("chart.png", png)</code></pre>
