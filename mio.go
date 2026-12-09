@@ -22,6 +22,7 @@ type (
 	MediaOption   = arisa.MediaOption
 	Attachment    = arisa.Attachment
 	RichText      = arisa.RichText
+	JSONNumber    = arisa.JSONNumber
 	User          = arisa.User
 	Channel       = arisa.Channel
 	MessageEvent  = arisa.MessageEvent
