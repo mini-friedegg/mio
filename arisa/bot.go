@@ -87,6 +87,10 @@ type PanicInfo struct {
 	Where string
 	Value any
 	Stack []byte
+
+	Chat      *ChatContext
+	ChannelID int64
+	MessageID int64
 }
 
 type PanicFunc interface {
@@ -714,6 +718,9 @@ func adaptChatErr(handler any) (Handler, error) {
 	if fn, ok := asFunc[func(*ChatContext, *Channel)](handler); ok {
 		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
 	}
+	if fn, ok := asFunc[func(*ChatContext)](handler); ok {
+		return func(c *ChatContext) error { fn(c); return nil }, nil
+	}
 	return nil, fmt.Errorf("arisa: unsupported chat handler type %T", handler)
 }
 
@@ -906,7 +913,12 @@ func (b *Bot) isBacklog(id int64) bool {
 }
 
 func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
-	defer b.recoverPanic("message handler")
+	var c *ChatContext
+	defer func() {
+		if r := recover(); r != nil {
+			b.reportPanic("message handler", r, c, 0)
+		}
+	}()
 
 	if m == nil {
 		return
@@ -924,20 +936,56 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	ctx, cancel := context.WithTimeout(parent, b.handlerDeadline())
 	defer cancel()
 
-	c := newChatContext(ctx, b.client, b, m)
+	c = newChatContext(ctx, b.client, b, m)
 	if err := b.handle()(c); err != nil {
-		b.logf("[go-arisa] handler error in %s: %v", c.Channel.Name, err)
+		b.logf("[go-arisa] handler error in %s: %v", chatLabel(c), err)
 	}
 }
 
-func (b *Bot) recoverPanic(where string) {
+func (b *Bot) recoverPanic(where string, chat *ChatContext) {
 	r := recover()
 	if r == nil {
 		return
 	}
-	stack := debug.Stack()
-	b.logf("[go-arisa] panic in %s: %v\n%s", where, r, stack)
-	b.notifyPanic(&PanicInfo{Where: where, Value: r, Stack: stack})
+	b.reportPanic(where, r, chat, 0)
+}
+
+func (b *Bot) recoverFeedPanic(where string, channelID int64) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	b.reportPanic(where, r, nil, channelID)
+}
+
+func (b *Bot) reportPanic(where string, value any, chat *ChatContext, channelID int64) {
+	info := &PanicInfo{Where: where, Value: value, Stack: debug.Stack(), Chat: chat, ChannelID: channelID}
+	if chat != nil {
+		info.ChannelID = chat.ChannelID()
+		info.MessageID = chat.ID
+	}
+	b.logf("[go-arisa] panic in %s%s: %v\n%s", where, panicScope(info), value, info.Stack)
+	b.notifyPanic(info)
+}
+
+func chatLabel(c *ChatContext) string {
+	if c == nil || c.Channel == nil {
+		return "unknown channel"
+	}
+	if c.Channel.Name != "" {
+		return c.Channel.Name
+	}
+	return fmt.Sprintf("channel %d", c.Channel.ID)
+}
+
+func panicScope(info *PanicInfo) string {
+	if info.ChannelID == 0 {
+		return ""
+	}
+	if info.MessageID == 0 {
+		return fmt.Sprintf(" (channel %d)", info.ChannelID)
+	}
+	return fmt.Sprintf(" (channel %d, message %d)", info.ChannelID, info.MessageID)
 }
 
 func (b *Bot) notifyPanic(info *PanicInfo) {
@@ -958,7 +1006,7 @@ func (b *Bot) runPanicHandler(h PanicHandler, info *PanicInfo) {
 }
 
 func (b *Bot) runHandler(h Handler, c *ChatContext) (err error) {
-	defer b.recoverPanic("chat handler")
+	defer b.recoverPanic("chat handler", c)
 	return h(c)
 }
 
@@ -1022,7 +1070,7 @@ func (b *Bot) compose(state *botState) Handler {
 			return nil
 		}
 		if cmd.rooms != nil {
-			if _, ok := cmd.rooms[c.Channel.ID]; !ok {
+			if _, ok := cmd.rooms[c.ChannelID()]; !ok {
 				return nil
 			}
 		}

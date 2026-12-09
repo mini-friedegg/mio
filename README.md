@@ -184,7 +184,11 @@ bot.OnPanic(func(info *mio.PanicInfo) {
 })
 ```
 
-`PanicInfo`는 `Where`(패닉이 난 곳: `"chat handler"`, `"command handler"` 등), `Value`(recover() 값), `Stack`(`debug.Stack()`)입니다. 패닉 핸들러가 error를 돌려주면 로그로 남기고, 핸들러 자신이 panic해도 봇은 죽지 않습니다.
+`PanicInfo`는 `Where`(패닉이 난 곳: `"chat handler"`, `"message handler"` 등), `Value`(recover() 값), `Stack`(`debug.Stack()`), `Chat`(패닉이 난 채팅의 `*ChatContext`, 피드 핸들러면 `nil`), `ChannelID`·`MessageID`(그 방과 메시지)입니다. 로그에도 `panic in chat handler (channel 465883954619222, message 11707)`처럼 방과 메시지가 함께 남습니다. 패닉 핸들러가 error를 돌려주면 로그로 남기고, 핸들러 자신이 panic해도 봇은 죽지 않습니다.
+
+### 연결
+
+`Client`는 gRPC 클라이언트 keepalive를 기본으로 켭니다(`Time` 30초, `Timeout` 10초, `PermitWithoutStream`). 서버가 응답을 멈춘 half-open 연결을 붙잡고 무한정 기다리지 않고, 스트림이 없을 때도 ping으로 상태를 확인합니다. 바꾸려면 `WithDialOptions(grpc.WithKeepaliveParams(...))`를 넘깁니다.
 
 ## 성능
 

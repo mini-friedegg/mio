@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	arisav1 "github.com/mini-friedegg/mio/gen/arisa/v1"
@@ -24,6 +25,10 @@ const (
 	DefaultUploadTimeout = 5 * time.Minute
 
 	DefaultChunkSize = 64 << 10
+
+	DefaultKeepaliveTime = 30 * time.Second
+
+	DefaultKeepaliveTimeout = 10 * time.Second
 )
 
 type ClientOption func(*clientConfig)
@@ -65,12 +70,23 @@ type Client struct {
 	kakao   map[string]*KakaoLink
 }
 
+func defaultDialOptions() []grpc.DialOption {
+	return []grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                DefaultKeepaliveTime,
+			Timeout:             DefaultKeepaliveTimeout,
+			PermitWithoutStream: true,
+		}),
+	}
+}
+
 func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 	if addr == "" {
 		addr = DefaultAddr
 	}
 	cfg := clientConfig{
-		dialOptions:   []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
+		dialOptions:   defaultDialOptions(),
 		callTimeout:   DefaultCallTimeout,
 		uploadTimeout: DefaultUploadTimeout,
 		chunkSize:     DefaultChunkSize,

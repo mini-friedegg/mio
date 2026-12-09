@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"mime"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -33,8 +34,10 @@ type Target interface {
 }
 
 type MediaInput interface {
-	string | []byte | []string | MediaFile | []MediaFile
+	~string | ~[]byte | ~[]string | MediaFile | ~[]MediaFile
 }
+
+var mediaFileType = reflect.TypeFor[MediaFile]()
 
 type MediaFile struct {
 	Name string
@@ -209,11 +212,9 @@ func (m *MessageEvent) SourceID() int64 {
 	if m.ThreadID != 0 {
 		return m.ThreadID
 	}
-	if m.Type == MessageTypeReply {
-		for _, key := range []string{"src_logId", "src_logid", "srcLogId"} {
-			if id := toInt64(m.Attachment[key]); id != 0 {
-				return id
-			}
+	for _, key := range []string{"src_logId", "src_logid", "srcLogId"} {
+		if id := toInt64(m.Attachment[key]); id != 0 {
+			return id
 		}
 	}
 	return 0
@@ -267,15 +268,44 @@ func attachmentOf[T any](m *MessageEvent, keys ...string) *T {
 }
 
 func (m *MessageEvent) Photo() *PhotoAttachment {
-	return attachmentOf[PhotoAttachment](m, "photo", "attachment")
+	if photo := attachmentOf[PhotoAttachment](m, "photo", "attachment"); photo != nil {
+		return photo
+	}
+	if !m.hasMediaType("image/") {
+		return nil
+	}
+	return attachmentOf[PhotoAttachment](m)
 }
 
 func (m *MessageEvent) MultiPhoto() *MultiPhotoAttachment {
-	return attachmentOf[MultiPhotoAttachment](m, "multiPhoto", "multi_photo", "attachment")
+	if photos := attachmentOf[MultiPhotoAttachment](m, "multiPhoto", "multi_photo", "attachment"); photos != nil {
+		return photos
+	}
+	if m == nil {
+		return nil
+	}
+	if _, ok := m.Attachment["imageUrls"]; !ok {
+		return nil
+	}
+	return attachmentOf[MultiPhotoAttachment](m)
 }
 
 func (m *MessageEvent) Video() *VideoAttachment {
-	return attachmentOf[VideoAttachment](m, "video", "attachment")
+	if video := attachmentOf[VideoAttachment](m, "video", "attachment"); video != nil {
+		return video
+	}
+	if !m.hasMediaType("video/") {
+		return nil
+	}
+	return attachmentOf[VideoAttachment](m)
+}
+
+func (m *MessageEvent) hasMediaType(prefix string) bool {
+	if m == nil {
+		return false
+	}
+	mediaType, _ := m.Attachment["mt"].(string)
+	return strings.HasPrefix(mediaType, prefix)
 }
 
 func (m *MessageEvent) File() *FileAttachment {
@@ -299,7 +329,16 @@ func (m *MessageEvent) Profile() *ProfileAttachment {
 }
 
 func (m *MessageEvent) Reply() *ReplyAttachment {
-	return attachmentOf[ReplyAttachment](m, "reply", "attachment")
+	if reply := attachmentOf[ReplyAttachment](m, "reply", "attachment"); reply != nil {
+		return reply
+	}
+	if m == nil {
+		return nil
+	}
+	if _, ok := m.Attachment["src_logId"]; !ok {
+		return nil
+	}
+	return attachmentOf[ReplyAttachment](m)
 }
 
 func (m *MessageEvent) Mentions() []MentionAttachment {
@@ -382,7 +421,7 @@ type PhotoAttachment struct {
 	CS              string `json:"cs"`
 	Height          int    `json:"h"`
 	Key             string `json:"k"`
-	MessageType     int    `json:"mt"`
+	MessageType     string `json:"mt"`
 	Size            int64  `json:"s"`
 	ThumbnailHeight int    `json:"thumbnailHeight"`
 	ThumbnailURL    string `json:"thumbnailUrl"`
@@ -390,6 +429,7 @@ type PhotoAttachment struct {
 	URL             string `json:"url"`
 	Width           int    `json:"w"`
 	Comment         string `json:"cmt"`
+	Expire          int64  `json:"expire"`
 }
 
 type MultiPhotoAttachment struct {
@@ -463,9 +503,9 @@ type MapAttachment struct {
 }
 
 type MentionAttachment struct {
-	UserID string `json:"user_id"`
-	At     []int  `json:"at"`
-	Length string `json:"len"`
+	UserID FlexInt64 `json:"user_id"`
+	At     []int     `json:"at"`
+	Length FlexInt64 `json:"len"`
 }
 
 type ProfileAttachment struct {
@@ -476,13 +516,14 @@ type ProfileAttachment struct {
 }
 
 type ReplyAttachment struct {
-	AttachOnly    bool     `json:"attach_only"`
-	AttachType    int      `json:"attach_type"`
-	SrcLinkID     int64    `json:"src_linkId"`
-	SrcLogID      string   `json:"src_logId"`
-	SrcMessage    string   `json:"src_message"`
-	SrcType       int      `json:"src_type"`
-	SrcUserID     int64    `json:"src_userId"`
-	SrcMentions   []string `json:"src_mentions"`
-	AttachContent any      `json:"attach_content"`
+	AttachOnly    bool                `json:"attach_only"`
+	AttachType    int                 `json:"attach_type"`
+	SrcLinkID     FlexInt64           `json:"src_linkId"`
+	SrcLogID      FlexInt64           `json:"src_logId"`
+	SrcMessage    string              `json:"src_message"`
+	SrcType       FlexInt64           `json:"src_type"`
+	SrcUserID     FlexInt64           `json:"src_userId"`
+	SrcMentions   []MentionAttachment `json:"src_mentions"`
+	SrcSpoilers   []string            `json:"src_spoilers"`
+	AttachContent any                 `json:"attach_content"`
 }

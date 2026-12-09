@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.22</span>
+    <span class="hero-chip">v0.1.23</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -146,10 +146,11 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.22</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.23</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
+        <p><code>Client</code>는 gRPC keepalive를 기본으로 켭니다(30초 ping, 10초 타임아웃, 스트림이 없을 때도 ping). 서버가 멈춘 half-open 연결을 무한정 기다리지 않습니다. 바꾸려면 <code>WithDialOptions(grpc.WithKeepaliveParams(...))</code>를 넘깁니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="빠른 시작 예제 시작">
@@ -375,7 +376,7 @@ bot.OnLeave(func(l *arisa.LeaveContext) error {
 bot.OnPanic(func(info *mio.PanicInfo) error {
     return reportPanic(info) // error는 로그로 남습니다
 })</code></pre>
-        <p>핸들러에서 panic이 나면 봇은 <code>debug.Stack()</code>을 로그에 남기고 계속 돕니다. <code>On("panic", ...)</code>·<code>OnPanic</code>으로 등록한 핸들러는 <code>PanicInfo{Where, Value, Stack}</code>를 받습니다. <code>Where</code>는 <code>"chat handler"</code>·<code>"message handler"</code>처럼 패닉 위치이고, <code>Value</code>는 <code>recover()</code> 값, <code>Stack</code>은 그 시점의 스택입니다. 패닉 핸들러가 panic해도 봇은 죽지 않습니다.</p>
+        <p>핸들러에서 panic이 나면 봇은 <code>debug.Stack()</code>을 로그에 남기고 계속 돕니다. <code>On("panic", ...)</code>·<code>OnPanic</code>으로 등록한 핸들러는 <code>PanicInfo{Where, Value, Stack, Chat, ChannelID, MessageID}</code>를 받습니다. <code>Where</code>는 <code>"chat handler"</code>·<code>"message handler"</code>처럼 패닉 위치이고, <code>Value</code>는 <code>recover()</code> 값, <code>Stack</code>은 그 시점의 스택입니다. <code>Chat</code>은 패닉이 난 채팅의 <code>*ChatContext</code>(피드 핸들러면 <code>nil</code>)이고 <code>ChannelID</code>·<code>MessageID</code>가 함께 실려 어느 방·메시지에서 터졌는지 바로 알 수 있습니다. 로그도 <code>panic in chat handler (channel 465883954619222, message 11707)</code>처럼 남습니다. 패닉 핸들러가 panic해도 봇은 죽지 않습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="KakaoLink 카카오링크 Init Send SendKakaoLink 템플릿 appKey origin">
@@ -454,8 +455,8 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       <section class="doc-sec" data-search data-keywords="타입 types MessageEvent User MessageType 상수 PhotoAttachment ChatFunc FeedFunc AnyHandler MiddlewareFunc">
         <h2 id="types">타입</h2>
         <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>.</p>
-        <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code> 같은 첨부 접근자를 가집니다.</p>
-        <p><strong>Target</strong> — <code>interface{ ~int | ~int32 | ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>PanicFunc</strong> — <code>~func(*PanicInfo) | ~func(*PanicInfo) error</code>. <strong>PanicInfo</strong> — <code>Where string</code>, <code>Value any</code>, <code>Stack []byte</code>. <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>·<code>OnE</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
+        <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>MultiPhoto()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code>·<code>Mentions()</code>·<code>MentionIDs()</code> 같은 첨부 접근자를 가집니다. 실제 카톡 DB의 첨부는 <code>{&quot;k&quot;…,&quot;mt&quot;:&quot;image/png&quot;…}</code>처럼 최상위에 바로 오므로, 접근자는 중첩 키가 없으면 최상위 첨부를 <code>mt</code>로 판별해 읽습니다.</p>
+        <p><strong>Target</strong> — <code>interface{ ~int | ~int32 | ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>~string</code>·<code>~[]byte</code>·<code>~[]string</code>·<code>MediaFile</code>·<code>~[]MediaFile</code>을 받는 제약입니다. <code>type Path string</code> 같은 명명 타입도 그대로 넘길 수 있습니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>PanicFunc</strong> — <code>~func(*PanicInfo) | ~func(*PanicInfo) error</code>. <strong>PanicInfo</strong> — <code>Where string</code>, <code>Value any</code>, <code>Stack []byte</code>, <code>Chat *ChatContext</code>(피드 패닉이면 <code>nil</code>), <code>ChannelID int64</code>, <code>MessageID int64</code>. <strong>FlexInt64</strong> — 숫자와 문자열을 모두 받는 정수 타입(<code>Int64()</code>·<code>String()</code>). <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>·<code>OnE</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
         <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>, <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeReply</code> = 26.</p>
       </section>
 
@@ -492,7 +493,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.22 · Apache-2.0</span>
+        <span>mio v0.1.23 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

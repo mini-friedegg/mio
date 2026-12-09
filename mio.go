@@ -46,6 +46,7 @@ type (
 	Target         = arisa.Target
 	MediaInput     = arisa.MediaInput
 	JSONNumber     = arisa.JSONNumber
+	FlexInt64      = arisa.FlexInt64
 	User           = arisa.User
 	Channel        = arisa.Channel
 	ChannelMembers = arisa.ChannelMembers

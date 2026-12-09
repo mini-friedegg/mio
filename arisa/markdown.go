@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -309,6 +310,8 @@ const defaultAdbPath = "adb"
 
 const adbTimeout = 20 * time.Second
 
+var adbMu sync.Mutex
+
 func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
 	if c == nil {
 		return ErrNilChat
@@ -351,6 +354,8 @@ func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich Ric
 	if err != nil {
 		return err
 	}
+	adbMu.Lock()
+	defer adbMu.Unlock()
 	path, serial, err := adbTarget(ctx)
 	if err != nil {
 		return err

@@ -152,9 +152,35 @@ func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, e
 }
 
 func callFeedHandler[H ~func(*T) error, T any](b *Bot, event string, h H, ev *T) (err error) {
-	defer b.recoverPanic(event + " handler")
+	defer b.recoverFeedPanic(event+" handler", feedChannelID(ev))
 	return h(ev)
 }
+
+func feedChannelID[T any](ev *T) int64 {
+	if ev == nil {
+		return 0
+	}
+	scoped, ok := any(ev).(interface{ panicChannelID() int64 })
+	if !ok {
+		return 0
+	}
+	return scoped.panicChannelID()
+}
+
+func channelIDOf(channel *Channel) int64 {
+	if channel == nil {
+		return 0
+	}
+	return channel.ID
+}
+
+func (d *DeleteContext) panicChannelID() int64  { return channelIDOf(d.Channel) }
+func (j *JoinContext) panicChannelID() int64    { return channelIDOf(j.Channel) }
+func (l *LeaveContext) panicChannelID() int64   { return channelIDOf(l.Channel) }
+func (k *KickContext) panicChannelID() int64    { return channelIDOf(k.Channel) }
+func (i *InviteContext) panicChannelID() int64  { return channelIDOf(i.Channel) }
+func (r *RevisedContext) panicChannelID() int64 { return channelIDOf(r.Channel) }
+func (f *FeedEvent) panicChannelID() int64      { return channelIDOf(f.Channel) }
 
 func (b *Bot) OnDelete[T DeleteFunc](handler T) *Bot {
 	if h := adaptFeedEvent[DeleteContext]("OnDelete", handler); h != nil {
@@ -227,7 +253,11 @@ func (b *Bot) OnPanic[T PanicFunc](handler T) *Bot {
 }
 
 func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
-	defer b.recoverPanic("feed handler")
+	var channelID int64
+	if feed != nil {
+		channelID = channelIDOf(feed.Channel)
+	}
+	defer b.recoverFeedPanic("feed handler", channelID)
 
 	if feed == nil {
 		return

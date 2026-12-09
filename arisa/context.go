@@ -3,6 +3,7 @@ package arisa
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -164,23 +165,60 @@ func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, er
 	case MediaFile:
 		return []MediaFile{v}, nil
 	case string:
-		mf, err := prepareMedia(ctx, v)
+		return mediaFromPath(ctx, v)
+	case []string:
+		return mediaFromPaths(ctx, v)
+	case []byte:
+		return []MediaFile{PrepareMediaBytes(v)}, nil
+	}
+	return normalizeMediaValue(ctx, reflect.ValueOf(input))
+}
+
+func mediaFromPath(ctx context.Context, source string) ([]MediaFile, error) {
+	mf, err := prepareMedia(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	return []MediaFile{mf}, nil
+}
+
+func mediaFromPaths(ctx context.Context, sources []string) ([]MediaFile, error) {
+	files := make([]MediaFile, 0, len(sources))
+	for _, source := range sources {
+		mf, err := prepareMedia(ctx, source)
 		if err != nil {
 			return nil, err
 		}
-		return []MediaFile{mf}, nil
-	case []string:
-		files := make([]MediaFile, 0, len(v))
-		for _, s := range v {
-			mf, err := prepareMedia(ctx, s)
-			if err != nil {
-				return nil, err
-			}
-			files = append(files, mf)
+		files = append(files, mf)
+	}
+	return files, nil
+}
+
+func normalizeMediaValue(ctx context.Context, value reflect.Value) ([]MediaFile, error) {
+	if !value.IsValid() {
+		return nil, fmt.Errorf("arisa: unsupported media input")
+	}
+	switch value.Kind() {
+	case reflect.String:
+		return mediaFromPath(ctx, value.String())
+	case reflect.Slice:
+		if value.Type().Elem().Kind() == reflect.Uint8 {
+			return []MediaFile{PrepareMediaBytes(value.Bytes())}, nil
 		}
-		return files, nil
-	case []byte:
-		return []MediaFile{PrepareMediaBytes(v)}, nil
+		if value.Type().Elem().Kind() == reflect.String {
+			sources := make([]string, 0, value.Len())
+			for i := 0; i < value.Len(); i++ {
+				sources = append(sources, value.Index(i).String())
+			}
+			return mediaFromPaths(ctx, sources)
+		}
+		if value.Type().Elem().ConvertibleTo(mediaFileType) {
+			files := make([]MediaFile, 0, value.Len())
+			for i := 0; i < value.Len(); i++ {
+				files = append(files, value.Index(i).Convert(mediaFileType).Interface().(MediaFile))
+			}
+			return files, nil
+		}
 	}
 	return nil, fmt.Errorf("arisa: unsupported media input")
 }

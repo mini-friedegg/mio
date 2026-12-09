@@ -2,7 +2,9 @@ package arisa
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
+	"strings"
 
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -60,6 +62,44 @@ func (n *JSONNumber) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return nil
 	}
 	*n = JSONNumber(value)
+	return nil
+}
+
+type FlexInt64 int64
+
+func (n FlexInt64) Int64() int64 { return int64(n) }
+
+func (n FlexInt64) String() string { return strconv.FormatInt(int64(n), 10) }
+
+func (n FlexInt64) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteValue(jsontext.Value(n.String()))
+}
+
+func (n *FlexInt64) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	value, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	text := strings.TrimSpace(string(value))
+	if text == "" || text == "null" {
+		*n = 0
+		return nil
+	}
+	text = strings.Trim(text, `"`)
+	text = strings.TrimSpace(text)
+	if text == "" {
+		*n = 0
+		return nil
+	}
+	parsed, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		if f, ferr := strconv.ParseFloat(text, 64); ferr == nil {
+			*n = FlexInt64(f)
+			return nil
+		}
+		return fmt.Errorf("arisa: expected an integer, got %s", value)
+	}
+	*n = FlexInt64(parsed)
 	return nil
 }
 
