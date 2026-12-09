@@ -286,32 +286,6 @@ func (b *Bot) Reply[T Target](ctx context.Context, target T, text string, opts .
 	return replyToChannel(ctx, b.client, channelID, text, cfg.threadID(0))
 }
 
-func (b *Bot) ReplyMarkdown[T Target](ctx context.Context, target T, text string, opts ...SendOption) error {
-	if b == nil {
-		return ErrNoClient
-	}
-	ctx = orBackground(ctx)
-	cfg := newSendConfig(opts)
-	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
-	if err != nil {
-		return err
-	}
-	return sendMarkdown(ctx, channelID, text)
-}
-
-func (b *Bot) ReplyRawMarkdown[T Target](ctx context.Context, target T, text string, rich RichText, opts ...SendOption) error {
-	if b == nil {
-		return ErrNoClient
-	}
-	ctx = orBackground(ctx)
-	cfg := newSendConfig(opts)
-	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
-	if err != nil {
-		return err
-	}
-	return sendRawMarkdown(ctx, channelID, text, rich)
-}
-
 func resolveChannel[T Target](ctx context.Context, c *Client, b *Bot, target T) (*Channel, error) {
 	if !c.ready() {
 		return nil, ErrNoClient

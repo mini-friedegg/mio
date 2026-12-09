@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v0.1.28
+현재 버전: v0.1.29
 
 ## 설치
 
@@ -56,7 +56,7 @@ func main() {
 
 ## 컨텍스트와 옵션
 
-v0.1.27부터 조회·전송 메서드는 Go 표준대로 `context.Context`를 첫 번째 인자로 받습니다(`WithContext` 옵션은 없앴습니다). `nil`을 넘겨도 `context.Background()`로 처리합니다. `ChatContext`는 핸들러에 전달되는 요청 스코프 객체라서 안에서 `c.Context()`를 쓰고, 다른 `ctx`를 쓰려면 `net/http`의 `Request.WithContext`처럼 `c.WithContext(ctx)`로 `ctx`만 바꾼 복사본을 만듭니다.
+v0.1.27부터 조회·전송 메서드는 Go 표준대로 `context.Context`를 첫 번째 인자로 받습니다(`WithContext` 옵션은 없앴습니다). `nil`을 넘겨도 `context.Background()`로 처리합니다. `ChatContext`는 핸들러에 전달되는 요청 스코프 객체라서 안에서 `c.Context()`를 쓰고, 다른 `ctx`를 쓰려면 `net/http`의 `Request.WithContext`처럼 `c.WithContext(ctx)`로 `ctx`만 바꾼 복사본을 만듭니다. 옵션이 필요 없는 조회는 옵션을 받지 않습니다 — `GetSource()`, `GetMentions()`, `GetProfileImageURL()`, `GetThreadChats(ctx, threadID)`.
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -87,7 +87,8 @@ ch.GetRecentChats(ctx, mio.WithCount(10))
 - `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `OnPanic`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
 - `Start(ctx)` / `Close()` / `CloseContext(ctx)` / `Wait()` — 수신 시작과 종료(`Close`는 실행 중 핸들러를 기다림)
 - `GetChannel(ctx, 이름·ID) (*Channel, error)`, `GetChannels(ctx, 이름·ID)`, `GetAllChannels(ctx)`
-- `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`
+- `FavoriteChannels(ctx)`, `PinnedChannels(ctx)`, `NotificationKeywords(ctx)` — 즐겨찾기·고정 방과 키워드 알림 (`adb` 필요)
+- `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`, `ReplyLocation(ctx, 방, 위치)`, `ReplyMiniEmoji(ctx, 방, 본문, 임티...)`, `ReplyProfile(ctx, 방, 프로필)`, `ReplyContact(ctx, 방, 연락처)`
 - `Client()`, `GetAot(ctx)`, `Commands()`, `KakaoLink(appKey, origin)`
 
 ### 핸들러
@@ -109,11 +110,15 @@ bot.Command("핑", func(c *mio.ChatContext) error { return c.Reply("퐁") })
 
 ### ChatContext
 
-- 필드: `ID`, `ThreadID`, `Channel`, `User`, `Message`, `Command`, `Param`, `Args`, `Attachment`, `Raw`
+- 필드: `ID`, `ThreadID`, `Channel`, `User`, `ProfileLinkID`, `Message`, `Text`, `Command`, `Param`, `Args`, `Attachment`, `Raw`
 - 컨텍스트: `Context()` — 핸들러에 전달된 `context.Context`(없으면 `context.Background()`), `WithContext(ctx)` — `ctx`만 바꾼 복사본
-- 응답: `Reply(본문, 옵션...)`, `ReplyMarkdown(본문, 옵션...)`, `ReplyRawMarkdown(본문, richText, 옵션...)`, `ReplyMedia(input, 옵션...)`, `ReplyImage(source, 미디어 옵션...)`, `ReplyImageBytes(name, data)`
-- 조회: `GetSource(옵션...)`, `GetPrevChat(옵션...)`, `GetNextChat(옵션...)`, `GetThreadChats(옵션...)`, `GetReadMembers(옵션...)`, `GetUnreadMembers(옵션...)`, `GetMentions(옵션...)`, `GetProfileImageURL(옵션...)`
+- 응답: `Reply(본문, 옵션...)`, `ReplyMarkdown(본문, 옵션...)`, `ReplyRawMarkdown(본문, richText, 옵션...)`, `ReplyMarkdownTo(방, 본문)`, `ReplyRawMarkdownTo(방, 본문, richText)`, `ReplyLocation(위치)`, `ReplyLocationTo(방, 위치)`, `ReplyMiniEmoji(본문, 임티...)`, `ReplyMiniEmojiTo(방, 본문, 임티...)`, `ReplyProfile(프로필)`, `ReplyProfileTo(방, 프로필)`, `ReplyContact(연락처)`, `ReplyContactTo(방, 연락처)`, `ReplyMedia(input, 옵션...)`, `ReplyImage(source, 미디어 옵션...)`, `ReplyImageBytes(name, data)`
+- 조회: `GetSource()`, `GetPrevChat(옵션...)`, `GetNextChat(옵션...)`, `GetThreadChats(옵션...)`, `GetReadMembers(옵션...)`, `GetUnreadMembers(옵션...)`, `GetMentions()`, `GetProfileImageURL()`
 - 판별: `IsNormal`, `IsPhoto`, `IsVideo`, `IsAudio`, `IsFile`, `IsReply`, `IsMultiPhoto`, `IsEmoticon`, `IsMention`
+
+`Text`는 받은 본문이고, 카톡이 4,000자를 넘겨 `.txt`로 올린 LongText(`attachment.sd == true`)는 `adb`로 앱 캐시(`/data/media/0/Android/data/com.kakao.talk/contents/...`)를 읽어 전체 본문으로 채웁니다. `Message`는 잘린 미리보기 그대로입니다. 읽지 못하면 앞 3,999자 미리보기를 그대로 두고 로그만 남깁니다(`adb` 필요).
+
+`ProfileLinkID`는 보낸 사람의 오픈채팅 프로필 링크 ID(`profile_link_id`)입니다. 프로토에 실려 오면 그 값을, 없으면 `open_chat_member`에서 1회 조회해 클라이언트별 캐시에 담고, 일반방이면 0입니다.
 
 다른 방은 `WithTarget`, 다른 스레드는 `WithThread`로 지정합니다.
 
@@ -127,8 +132,37 @@ c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ### Channel
 
 - `Send(ctx, text, 옵션...)`, `SendMedia(ctx, input, 옵션...)`, `SendImage(ctx, source, 미디어 옵션...)`, `SendKakaoLink(ctx, appKey, origin, templateID, args, 옵션...)`
-- `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID, 옵션...)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`
+- `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`
 - 방 종류는 `IsDirectChat()`·`IsMultiChat()`·`IsOpenChat()`·`IsTeamChat()`·`IsGroupChat()`처럼 `ctx` 없이 필드로 판별합니다.
+- `Enter(ctx)`는 그 방을 카톡 앱으로 엽니다. `adb`로 `ENTER_CHAT_ROOM` 인텐트(`SplashActivity`, `chatRoomId`)를 보내고, `adb`가 없거나 인텐트가 실패하면 `arisa2`의 `EnterChannel`(구버전 경로)로 넘어갑니다.
+
+### 멤버
+
+`Channel.GetMembers(ctx)`는 방 종류에 맞는 멤버 전부를 `*Member` 슬라이스로 돌려줍니다. 오픈채팅은 `db2.open_chat_member`를 1번 조회하고, 닉네임과 프로필 사진 3종은 행의 `enc`로만 복호화하며(`user_id`를 넘기면 복호화가 실패합니다) 8개씩 병렬로 처리합니다. 일반방·팀채팅은 `chat_rooms.active_member_ids`와 `user.user`, 팀채팅 역할은 `warehouse_info`(`host_id`·`staff`)에서 읽습니다.
+
+```go
+members, err := ch.GetMembers(ctx)
+for _, m := range members {
+	log.Println(m.ID, m.Nickname, m.Type, m.LinkID, m.RoomLinkID, m.Active)
+}
+
+ids, err := ch.GetMemberIDs(ctx) // chat_rooms.active_member_ids만 읽는 가벼운 ID 슬라이스
+log.Println(ch.LinkID)           // 오픈채팅방 링크 ID (일반방은 0)
+```
+
+- `Member` — `ID`(`open_chat_member.user_id` 또는 `active_member_ids`의 유저 ID), `Nickname`, `Type`(`host`·`moderator`·`member`·`bot`·`unknown`), `LinkMemberType`(오픈채팅 원본 `link_member_type`), `ProfileImageURL`, `FullProfileImageURL`, `OriginalProfileImageURL`, `LinkID`(오픈채팅의 오픈링크 프로필 ID, `profile_link_id`), `RoomLinkID`(방 링크 ID, `link_id`), `Privilege`, `Report`, `Active`(오픈채팅 `type`이 1000인지 — 나간 멤버는 `false`, 일반방·팀채팅은 `true`)
+- `Channel.LinkID`는 오픈채팅방의 `link_id`입니다. `GetAllChannels`·`GetChannel`·`FavoriteChannels`·`PinnedChannels`와 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 값이 비어 있으면 `chat_rooms.link_id`를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.
+- 오픈채팅인데 `open_chat_member`에 행이 없거나, 일반방·팀채팅의 `active_member_ids`가 비어 있으면 `nil, nil`입니다.
+
+### 즐겨찾기·고정·키워드
+
+`adb`로 `/data/data/com.kakao.talk/files/datastore/Feature_DataStore.pref.preferences_pb`를 읽어 외부 protobuf 의존성 없이 디코딩합니다. `adb`가 없거나 기기가 붙어 있지 않으면 오류를 돌려줍니다.
+
+```go
+favorites, err := bot.FavoriteChannels(ctx)    // favorite_items의 c_<chatID>
+pinned, err := bot.PinnedChannels(ctx)         // pinned_chatrooms (없으면 빈 슬라이스)
+keywords, err := bot.NotificationKeywords(ctx) // notificationKeyword, 쉼표로 나눔
+```
 
 ### Client
 
@@ -157,6 +191,7 @@ _ = ch
 - `ErrEmptyTarget` — 방 이름이 비어 있음
 - `ErrChannelNotFound` — 그 이름의 방이 없음
 - `ErrKakaoLinkNotInitialized`·`ErrKakaoLinkLogin`·`ErrKakaoLink2FA`·`ErrKakaoLinkReceiverNotFound`·`ErrKakaoLinkSend`
+- `AdbError` — adb 공유 인텐트 전송 실패. `Serial`·`Output`·`Err`를 가지고 `errors.As`로 꺼냅니다.
 
 `GetChannel`과 `GetChannels` 모두 찾지 못하면 `ErrChannelNotFound`를 감싼 오류를 돌려줍니다.
 
@@ -177,7 +212,7 @@ err := kl.Send(ctx, "내 채팅방", 12345, args,
 
 ### 상수
 
-`DefaultAddr`는 `"127.0.0.1:3005"`입니다. 메시지 종류는 `MessageTypeText`(1), `MessageTypeImage`(2), `MessageTypeVideo`(3), `MessageTypeAudio`(5), `MessageTypeFile`(18), `MessageTypeReply`(26), `MessageTypeFeed`(71), `MessageTypeFeedOld`(78)입니다.
+`DefaultAddr`는 `"127.0.0.1:3005"`입니다. 메시지 종류는 `MessageTypeText`(1), `MessageTypeImage`(2), `MessageTypeVideo`(3), `MessageTypeContact`(4), `MessageTypeAudio`(5), `MessageTypeLocation`(16), `MessageTypeProfile`(17), `MessageTypeFile`(18), `MessageTypeReply`(26), `MessageTypeFeed`(71), `MessageTypeFeedOld`(78)입니다.
 
 ### 마크다운
 
@@ -192,6 +227,91 @@ c.ReplyMarkdown("**굵게**", mio.WithTarget("내 채팅방"))
 ```
 
 두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다. `WithThread`는 마크다운 전송에 적용되지 않습니다(인텐트에 스레드 필드가 없음).
+
+### 위치
+
+`mio.Location`으로 카톡 지도 첨부(type 16, `text/location`)를 보냅니다. 위도·경도는 `Lat`·`Lon`, 말풍선에 뜨는 이름과 주소는 `Title`·`Address`입니다.
+
+```go
+loc := mio.Location{
+	Lat:     37.5219,
+	Lon:     126.9245,
+	Title:   "여의도공원",
+	Address: "서울 영등포구 여의공원로 68",
+}
+
+c.ReplyLocation(loc)                 // 이 방
+c.ReplyLocationTo("내 채팅방", loc)  // 다른 방
+bot.ReplyLocation(ctx, int64(465883954619222), loc)
+```
+
+첨부는 카톡 `LocationAttachment` 스키마 그대로 `{"lat":37.5219,"lng":126.9245,"t":"여의도공원","a":"서울 영등포구 여의공원로 68","c":false}`이고, 본문은 앱이 `여의도공원 (서울 영등포구 여의공원로 68)`과 지도 링크로 채웁니다.
+
+- 위도 `-90`~`90`, 경도 `-180`~`180` 밖이거나 `NaN`·`Inf`면 보내지 않고 오류를 돌려줍니다.
+- `Lat`·`Lon`이 0이고 `Title`·`Address`까지 비면 빈 위치로 보고 거부합니다.
+- 마크다운과 같이 adb 공유 인텐트를 쓰므로 `adb`가 필요하고, `ADB_PATH`·`ADB_SERIAL`을 따릅니다.
+
+### 미니이모티콘
+
+`mio.MiniEmoji`로 카톡 미니이모티콘(작은 임티)을 본문과 함께 보냅니다. `ID`는 임티 식별자(`1200281_009`), `At`은 글자 위치, `Len`은 차지하는 글자 수입니다.
+
+```go
+c.ReplyMiniEmoji("(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})                 // 이 방
+c.ReplyMiniEmojiTo("내 채팅방", "(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})  // 다른 방
+bot.ReplyMiniEmoji(ctx, int64(465883954619222), "(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})
+```
+
+본문은 `(손)` 같은 대체 텍스트이고, 첨부는 카톡 `EmojiAttachment` 스키마 그대로 `{"emojis":{"items":[{"at":[1],"id":"1200281_009","len":3}],"total_item":1,"total_len":3}}`입니다. `total_item`은 임티 개수, `total_len`은 각 임티의 `Len`×`At` 개수 합계로 자동으로 채웁니다.
+
+- 본문이 비었거나 임티가 하나도 없으면 보내지 않고 오류를 돌려줍니다.
+- `ID`가 비었거나 `At`이 비었거나 `Len`이 0 이하인 임티가 하나라도 있으면 보내기 전에 거부합니다.
+- adb 공유 인텐트(`text/plain`)를 쓰므로 `adb`가 필요합니다.
+
+### 프로필
+
+`mio.ProfileCard`로 카톡 프로필 카드(type 17)를 보냅니다. `UserID`는 숫자 문자열, `NickName`은 문자열이고 둘 다 필수입니다. `StatusMessage`·`ProfileImageURL`·`FullProfileImageURL`은 있을 때만 싣습니다.
+
+```go
+card := mio.ProfileCard{
+	UserID:        "436552423",
+	NickName:      "당당당",
+	StatusMessage: "이게 왜됨",
+}
+
+c.ReplyProfile(card)                 // 이 방
+c.ReplyProfileTo("내 채팅방", card)  // 다른 방
+bot.ReplyProfile(ctx, int64(465883954619222), card)
+```
+
+첨부는 `{"userId":436552423,"nickName":"당당당","statusMessage":"이게 왜됨",...}`이고, 말풍선 본문은 앱이 `카카오톡 프로필`로 채웁니다. `accessPermit`은 보내는 시점에 서버가 새로 발급하므로 넣지 않습니다.
+
+- `UserID`가 비었거나 숫자가 아니거나 0 이하이면, `NickName`이 비면 보내지 않고 오류를 돌려줍니다. 보내는 첨부의 `userId`는 숫자로 나갑니다.
+- 프로필 카드는 `ACTION_SEND_CHAT_MESSAGE` 인텐트에 `EXTRA_CHAT_MESSAGE_TYPE_VALUE=17`을 실어 보냅니다(`text/profile` MIME은 앱이 일반 텍스트로 처리합니다).
+
+### 연락처
+
+`mio.Contact`로 연락처 카드(type 4)를 보냅니다. `Name`·`Phone`·`Fax`·`Email`로 vCard 3.0을 만들어 기기에 잠깐 올린 뒤 `text/x-vcard`로 공유하고, 보내고 나면 임시 파일을 지웁니다.
+
+```go
+ct := mio.Contact{
+    Name:  "홍길동",
+    Phone: "010-1234-5678",
+    Fax:   "02-123-4567",
+    Email: "hong@example.com",
+}
+
+c.ReplyContact(ct)                 // 이 방
+c.ReplyContactTo("내 채팅방", ct)  // 다른 방
+bot.ReplyContact(ctx, int64(465883954619222), ct)
+```
+
+말풍선 본문은 vCard의 `FN`(이름)이고, 첨부는 카톡이 `.vcard`를 CDN에 올린 뒤 채운 `{"name":"홍길동","url":"...","k":"...vcard",...}`입니다.
+
+- 네 필드가 전부 비면 보내지 않고 오류를 돌려줍니다(`Name`이 비면 `Phone`·`Fax`·`Email` 순서로 첫 값을 이름으로 씁니다).
+- 값 안의 줄바꿈(`\r`, `\n`)은 vCard 3.0 규칙대로 `\n`으로 바꾸고 `\`·`;`·`,`는 이스케이프합니다.
+- 파일 공유에는 기기의 `io.zugu.fileprovider`가 필요합니다. 없으면 `Error: io.zugu.fileprovider is not installed ...`가 담긴 `*AdbError`를 돌려줍니다.
+- 카톡은 받은 `.vcard`를 카드로 다시 직렬화하면서 이름·전화·팩스·이메일만 남깁니다. 그래서 `Contact`도 이 네 필드만 받습니다.
+- vCard는 `/sdcard/Download/mio-contact.vcf`에 잠깐 쓰고, 전송 8초 뒤 지웁니다.
 
 ### 피드
 

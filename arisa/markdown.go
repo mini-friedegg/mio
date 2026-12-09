@@ -2,22 +2,12 @@ package arisa
 
 import (
 	"bytes"
-	"context"
-	"errors"
-	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	jsonv2 "encoding/json/v2"
 )
 
 type RichText struct {
@@ -28,13 +18,6 @@ type RichText struct {
 
 func (rt RichText) Empty() bool {
 	return len(rt.Bold) == 0 && len(rt.Italic) == 0 && len(rt.Strike) == 0
-}
-
-func (rt RichText) attachment() Attachment {
-	if rt.Empty() {
-		return nil
-	}
-	return Attachment{"richText": rt}
 }
 
 type markdownText struct {
@@ -325,155 +308,4 @@ func wordRuneAfter(text string, index int) bool {
 
 func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-const defaultAdbPath = "adb"
-
-const adbTimeout = 20 * time.Second
-
-var adbMu sync.Mutex
-
-func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	cfg := newSendConfig(opts)
-	ctx := c.Context()
-	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
-	if err != nil {
-		return err
-	}
-	return sendMarkdown(ctx, channelID, text)
-}
-
-func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText, opts ...SendOption) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	cfg := newSendConfig(opts)
-	ctx := c.Context()
-	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
-	if err != nil {
-		return err
-	}
-	return sendRawMarkdown(ctx, channelID, text, rich)
-}
-
-func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
-	parsed := parseMarkdown(markdown)
-	return sendRawMarkdown(ctx, channelID, parsed.text, parsed.richText)
-}
-
-func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich RichText) error {
-	if channelID == 0 {
-		return ErrInvalidChannelID
-	}
-	if strings.TrimSpace(text) == "" {
-		return errors.New("arisa: markdown message is empty")
-	}
-	attachment, err := richTextJSON(rich)
-	if err != nil {
-		return err
-	}
-	adbMu.Lock()
-	defer adbMu.Unlock()
-	path, serial, err := adbTarget(ctx)
-	if err != nil {
-		return err
-	}
-	return runAdbIntent(ctx, path, serial, channelID, text, attachment)
-}
-
-func richTextJSON(rich RichText) (string, error) {
-	attachment := rich.attachment()
-	if len(attachment) == 0 {
-		return "", nil
-	}
-	raw, err := jsonv2.Marshal(map[string]any(attachment), jsonMarshalOptions)
-	if err != nil {
-		return "", fmt.Errorf("arisa: encode attachment: %w", err)
-	}
-	return strings.TrimRight(string(raw), "\n"), nil
-}
-
-func adbTarget(ctx context.Context) (string, string, error) {
-	path := defaultAdbPath
-	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
-		path = value
-	}
-	if _, err := exec.LookPath(path); err != nil {
-		return "", "", fmt.Errorf("arisa: ReplyMarkdown requires adb, but the %q executable was not found in PATH: %w", path, err)
-	}
-	for _, name := range []string{"ADB_SERIAL", "ANDROID_SERIAL"} {
-		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-			return path, value, nil
-		}
-	}
-	serials, err := adbSerials(ctx, path)
-	if err != nil {
-		return "", "", err
-	}
-	if len(serials) == 0 {
-		return "", "", errors.New("arisa: ReplyMarkdown cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
-	}
-	return path, serials[0], nil
-}
-
-func adbSerials(ctx context.Context, path string) ([]string, error) {
-	ctx, cancel := withTimeout(ctx, adbTimeout)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, path, "devices").Output()
-	if err != nil {
-		return nil, fmt.Errorf("arisa: ReplyMarkdown failed to query adb devices: %w", err)
-	}
-	var serials []string
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[1] != "device" {
-			continue
-		}
-		serials = append(serials, fields[0])
-	}
-	return serials, nil
-}
-
-func runAdbIntent(ctx context.Context, path, serial string, channelID int64, text, attachment string) error {
-	ctx, cancel := withTimeout(ctx, adbTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "-s", serial, "shell", "sh", "-s")
-	cmd.Stdin = strings.NewReader(adbIntentScript(channelID, text, attachment))
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("arisa: adb send: %w: %s", err, strings.TrimSpace(output.String()))
-	}
-	result := output.String()
-	for _, failure := range []string{"Error:", "Exception", "Failure"} {
-		if strings.Contains(result, failure) {
-			return fmt.Errorf("arisa: adb send: %s", strings.TrimSpace(result))
-		}
-	}
-	return nil
-}
-
-func adbIntentScript(channelID int64, text, attachment string) string {
-	body := []string{
-		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
-		"-a android.intent.action.SEND -t text/plain",
-		"--es android.intent.extra.TEXT " + shellQuote(text),
-		"--es EXTRA_CHAT_MESSAGE " + shellQuote(text),
-	}
-	if attachment != "" {
-		body = append(body, "--es EXTRA_CHAT_ATTACHMENT "+shellQuote(attachment))
-	}
-	body = append(body,
-		"--ei EXTRA_CHAT_MESSAGE_TYPE_VALUE 1",
-		"--el key_id "+strconv.FormatInt(channelID, 10)+" --ei key_type 1 --ez key_from_direct_share true",
-	)
-	return strings.Join(body, " ") + "\n"
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

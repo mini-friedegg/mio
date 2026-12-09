@@ -1,11 +1,15 @@
 package arisa
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	jsonv2 "encoding/json/v2"
 )
@@ -25,6 +29,8 @@ type ChatContext struct {
 	Channel *Channel
 
 	User *User
+
+	ProfileLinkID int64
 
 	Message string
 	Text    string
@@ -65,7 +71,7 @@ func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) 
 	}
 	cmd, param, args := splitCommand(body)
 
-	return &ChatContext{
+	chat := &ChatContext{
 		client:     c,
 		bot:        b,
 		ctx:        parent,
@@ -84,6 +90,10 @@ func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) 
 		Attachment: m.Attachment,
 		Raw:        m,
 	}
+	c.fillLinkID(parent, chat.Channel)
+	chat.ProfileLinkID = c.profileLinkID(parent, chat.Channel, chat.User)
+	chat.restoreLongText()
+	return chat
 }
 
 func splitCommand(text string) (cmd, param string, args []string) {
@@ -266,8 +276,8 @@ func (c *ChatContext) HasSource() bool {
 	return c.Raw.SourceID() != 0
 }
 
-func (c *ChatContext) GetSource(opts ...CallOption) (*ChatContext, error) {
-	if c == nil || c.Raw == nil || c.client == nil {
+func (c *ChatContext) GetSource() (*ChatContext, error) {
+	if c == nil || c.Raw == nil || c.client == nil || c.Channel == nil {
 		return nil, nil
 	}
 	ctx := c.Context()
@@ -385,7 +395,7 @@ func (c *ChatContext) IsMention() bool {
 	return c.Raw.IsMention()
 }
 
-func (c *ChatContext) GetMentions(opts ...CallOption) ([]*User, error) {
+func (c *ChatContext) GetMentions() ([]*User, error) {
 	if c == nil || c.Raw == nil {
 		return nil, nil
 	}
@@ -520,4 +530,303 @@ func parseInt64Array(value string) []int64 {
 		out = append(out, id)
 	}
 	return out
+}
+
+const (
+	longTextRoot       = "/data/media/0/Android/data/com.kakao.talk/contents"
+	longTextActivity   = "com.kakao.talk/.activity.longmessage.presentation.LongMessageActivity"
+	longTextBudget     = 25 * time.Second
+	longTextPollEvery  = 500 * time.Millisecond
+	longTextHead       = 64
+	longTextFresh      = 8 * time.Second
+	longTextCacheLimit = 1024
+)
+
+var longTextFailures = [][]byte{[]byte("Error:"), []byte("Failure")}
+
+type longTextKey struct {
+	channel int64
+	message int64
+}
+
+var longTextPaths sync.Map
+
+func (c *ChatContext) restoreLongText() {
+	c.restoreLongTextWithin(longTextFresh)
+}
+
+func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
+	if c == nil || c.bot == nil || c.bot.client == nil || c.Raw == nil {
+		return
+	}
+	if c.Type != MessageTypeText || c.ChannelID() == 0 || c.ID == 0 {
+		return
+	}
+	att := c.Raw.Attachment
+	if len(att) == 0 || !attachmentBool(att["sd"]) {
+		return
+	}
+	size := int(toInt64(att["s"]))
+	if size <= len(c.Raw.Text) {
+		return
+	}
+	body, err := fetchLongText(c.Context(), c.ChannelID(), c.ID, size, c.Raw.Text, freshWindow)
+	if err != nil {
+		c.bot.logf("[go-arisa] longtext %d/%d: %v", c.ChannelID(), c.ID, err)
+		return
+	}
+	if len(body) == 0 {
+		return
+	}
+	c.Text = string(body)
+}
+
+func fetchLongText(ctx context.Context, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			body, err = nil, fmt.Errorf("arisa: long text %d: %v", messageID, r)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(orBackground(ctx), longTextBudget)
+	defer cancel()
+
+	path, err := adbExecutable()
+	if err != nil {
+		return nil, err
+	}
+	serial, err := adbSerial(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	release, err := lockAdb(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	key := longTextKey{channel: channelID, message: messageID}
+	if cached, ok := longTextPaths.Load(key); ok {
+		if data, err := readLongText(ctx, path, serial, cached.(string), size); err == nil {
+			return data, nil
+		}
+		longTextPaths.Delete(key)
+	}
+	if err := triggerLongText(ctx, path, serial, channelID, messageID); err != nil {
+		return nil, err
+	}
+	cleanup := context.WithoutCancel(ctx)
+	defer func() {
+		closeContext, cancel := context.WithTimeout(cleanup, adbTimeout)
+		defer cancel()
+		adbCommand(closeContext, path, serial, "shell", "input", "keyevent", "KEYCODE_BACK")
+	}()
+
+	start := time.Now()
+	since := start.Unix()
+	freshUntil := start.Add(freshWindow)
+	settled := false
+	ticker := time.NewTicker(longTextPollEvery)
+	defer ticker.Stop()
+	for {
+		fresh, stale := scanLongText(ctx, path, serial, channelID, size, since)
+		if fresh != "" {
+			if data, err := readLongText(ctx, path, serial, fresh, size); err == nil {
+				cacheLongTextPath(key, fresh)
+				return data, nil
+			}
+		}
+		if !settled && time.Now().After(freshUntil) {
+			settled = true
+			if file, data := pickCachedLongText(ctx, path, serial, stale, size, preview); data != nil {
+				cacheLongTextPath(key, file)
+				return data, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func cacheLongTextPath(key longTextKey, file string) {
+	n := 0
+	longTextPaths.Range(func(any, any) bool {
+		n++
+		return n <= longTextCacheLimit
+	})
+	if n >= longTextCacheLimit {
+		longTextPaths.Clear()
+	}
+	longTextPaths.Store(key, file)
+}
+
+func pickCachedLongText(ctx context.Context, path, serial string, stale []string, size int, preview string) (string, []byte) {
+	for _, file := range stale {
+		data, err := readLongText(ctx, path, serial, file, size)
+		if err != nil {
+			continue
+		}
+		if len(stale) == 1 || longTextHeadMatches(data, preview) {
+			return file, data
+		}
+	}
+	return "", nil
+}
+
+func longTextHeadMatches(body []byte, preview string) bool {
+	n := min(len(preview), longTextHead, len(body))
+	return n > 0 && bytes.HasPrefix(body, []byte(preview[:n]))
+}
+
+func triggerLongText(ctx context.Context, path, serial string, channelID, messageID int64) error {
+	if _, err := adbCommand(ctx, path, serial, "shell", "input", "keyevent", "KEYCODE_BACK"); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(300 * time.Millisecond):
+	}
+	output, err := adbCommand(ctx, path, serial, "shell", "am", "start", "-n", longTextActivity,
+		"--el", "chat_id", strconv.FormatInt(channelID, 10),
+		"--el", "chat_log_id", strconv.FormatInt(messageID, 10),
+		"--ez", "use_trailer", "true",
+	)
+	if err != nil {
+		return err
+	}
+	for _, failure := range longTextFailures {
+		if bytes.Contains(output, failure) {
+			return fmt.Errorf("arisa: long text %d: %s", messageID, strings.TrimSpace(string(output)))
+		}
+	}
+	return nil
+}
+
+func longTextScanScript(channelID int64) string {
+	id := strconv.FormatInt(channelID, 10)
+	var b strings.Builder
+	b.Grow(192 + len(id)*2)
+	b.WriteString("for f in ")
+	b.WriteString(longTextRoot)
+	b.WriteByte('/')
+	b.WriteString(id)
+	b.WriteString("/*/* ")
+	b.WriteString(longTextRoot)
+	b.WriteByte('/')
+	b.WriteString(id)
+	b.WriteString("/*/*/*; do [ -f \"$f\" ] || continue; stat -c '%Y %s %n' \"$f\"; done")
+	return b.String()
+}
+
+func scanLongText(ctx context.Context, path, serial string, channelID int64, size int, since int64) (string, []string) {
+	output, err := adbCommand(ctx, path, serial, "shell", longTextScanScript(channelID))
+	if err != nil {
+		return "", nil
+	}
+	return parseLongTextScan(output, size, since)
+}
+
+func parseLongTextScan(output []byte, size int, since int64) (string, []string) {
+	fresh := ""
+	var newest int64
+	var stale []string
+	var seen map[string]struct{}
+	for len(output) > 0 {
+		line := output
+		if i := bytes.IndexByte(output, '\n'); i >= 0 {
+			line, output = output[:i], output[i+1:]
+		} else {
+			output = nil
+		}
+		modifiedField, rest, ok := cutField(line)
+		if !ok {
+			continue
+		}
+		sizeField, fileField, ok := cutField(rest)
+		if !ok {
+			continue
+		}
+		modified, ok := parseDecimal(modifiedField)
+		if !ok {
+			continue
+		}
+		length, ok := parseDecimal(sizeField)
+		if !ok || length != int64(size) {
+			continue
+		}
+		for len(fileField) > 0 && isFieldSpace(fileField[len(fileField)-1]) {
+			fileField = fileField[:len(fileField)-1]
+		}
+		if modified >= since-2 {
+			if modified >= newest {
+				fresh, newest = string(fileField), modified
+			}
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{}, 4)
+		}
+		file := string(fileField)
+		if _, ok := seen[file]; ok {
+			continue
+		}
+		seen[file] = struct{}{}
+		stale = append(stale, file)
+	}
+	return fresh, stale
+}
+
+func cutField(line []byte) (field, rest []byte, ok bool) {
+	i := 0
+	for i < len(line) && isFieldSpace(line[i]) {
+		i++
+	}
+	start := i
+	for i < len(line) && !isFieldSpace(line[i]) {
+		i++
+	}
+	if start == i {
+		return nil, nil, false
+	}
+	field = line[start:i]
+	for i < len(line) && isFieldSpace(line[i]) {
+		i++
+	}
+	return field, line[i:], true
+}
+
+func isFieldSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r'
+}
+
+func parseDecimal(value []byte) (int64, bool) {
+	if len(value) == 0 {
+		return 0, false
+	}
+	var n int64
+	for _, c := range value {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n, true
+}
+
+func readLongText(ctx context.Context, path, serial, file string, size int) ([]byte, error) {
+	output, err := adbCommand(ctx, path, serial, "exec-out", "cat", file)
+	if err != nil {
+		return nil, err
+	}
+	if len(output) == 0 {
+		return nil, errors.New("arisa: long text is empty")
+	}
+	if size > 0 && len(output) != size {
+		return nil, fmt.Errorf("arisa: long text %s holds %d bytes, expected %d", file, len(output), size)
+	}
+	return output, nil
 }

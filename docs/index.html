@@ -46,6 +46,7 @@
           <a href="#chat">ChatContext</a>
           <a href="#channel">Channel</a>
           <a href="#markdown">마크다운</a>
+          <a href="#location">위치</a>
           <a href="#feed">피드 이벤트</a>
           <a href="#kakaolink">KakaoLink</a>
           <a href="#media">미디어</a>
@@ -82,7 +83,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.28</span>
+    <span class="hero-chip">v0.1.29</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -116,6 +117,10 @@
       <details class="nav-group" open>
         <summary>기능</summary>
         <a href="#markdown">마크다운</a>
+        <a href="#location">위치</a>
+        <a href="#miniemoji">미니이모티콘</a>
+        <a href="#profile">프로필</a>
+        <a href="#contact">연락처</a>
         <a href="#feed">피드 이벤트</a>
         <a href="#feed-panic">패닉</a>
         <a href="#kakaolink">KakaoLink</a>
@@ -145,10 +150,10 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.28</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.29</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
-        <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
+        <p>adb는 마크다운·위치·미니이모티콘·프로필·연락처 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>·<code>ReplyLocation</code>·<code>ReplyMiniEmoji</code>·<code>ReplyProfile</code>·<code>ReplyContact</code>)에만 필요합니다.</p>
         <p><code>Client</code>는 gRPC keepalive를 기본으로 켭니다(30초 ping, 10초 타임아웃, 스트림이 없을 때도 ping). 서버가 멈춘 half-open 연결을 무한정 기다리지 않습니다. 바꾸려면 <code>WithDialOptions(grpc.WithKeepaliveParams(...))</code>를 넘깁니다.</p>
       </section>
 
@@ -190,7 +195,7 @@ func main() {
 
       <section class="doc-sec" data-search data-keywords="옵션 options CallOption SendOption WithThread WithTarget WithMediaMode WithMessageID WithCount WithLimit context ChatContext WithContext thread target">
         <h2 id="options">컨텍스트와 옵션</h2>
-        <p>v0.1.27부터 조회·전송 메서드는 Go 표준대로 <code>context.Context</code>를 첫 번째 인자로 받습니다(<code>WithContext</code> 옵션은 없앴습니다). <code>nil</code>을 넘겨도 <code>context.Background()</code>로 처리합니다. <code>ChatContext</code>는 핸들러에 전달되는 요청 스코프 객체라서 안에서 <code>c.Context()</code>를 쓰고, 다른 <code>ctx</code>를 쓰려면 <code>net/http</code>의 <code>Request.WithContext</code>처럼 <code>c.WithContext(ctx)</code>로 <code>ctx</code>만 바꾼 복사본을 만듭니다. 나머지 옵션은 <code>CallOption</code>(조회)·<code>SendOption</code>(전송)입니다.</p>
+        <p>v0.1.27부터 조회·전송 메서드는 Go 표준대로 <code>context.Context</code>를 첫 번째 인자로 받습니다(<code>WithContext</code> 옵션은 없앴습니다). <code>nil</code>을 넘겨도 <code>context.Background()</code>로 처리합니다. <code>ChatContext</code>는 핸들러에 전달되는 요청 스코프 객체라서 안에서 <code>c.Context()</code>를 쓰고, 다른 <code>ctx</code>를 쓰려면 <code>net/http</code>의 <code>Request.WithContext</code>처럼 <code>c.WithContext(ctx)</code>로 <code>ctx</code>만 바꾼 복사본을 만듭니다. 나머지 옵션은 <code>CallOption</code>(조회)·<code>SendOption</code>(전송)입니다. 옵션이 필요 없는 조회는 옵션을 받지 않습니다 — <code>GetSource()</code>, <code>GetMentions()</code>, <code>GetProfileImageURL()</code>, <code>GetThreadChats(ctx, threadID)</code>.</p>
         <table>
           <thead><tr><th>옵션</th><th>받는 곳</th><th>설명</th></tr></thead>
           <tbody>
@@ -212,7 +217,7 @@ c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ch.GetRecentChats(ctx, mio.WithCount(10))</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithMaxConcurrent WithPerRoomOrder WithDrainTimeout 동시성 동시실행 순서 Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
+      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithMaxConcurrent WithPerRoomOrder WithDrainTimeout LongText 동시성 동시실행 순서 Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
         <h2 id="bot">Bot</h2>
         <div class="sig"><span>func Create(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">같은 시그니처의 arisa.NewBot</span></div>        <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
 if err != nil {
@@ -274,6 +279,12 @@ bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code>
         <h3 id="bot-lifecycle">시작과 종료</h3>
         <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. <code>Use(mw)</code>로 핸들러 앞뒤에 미들웨어를 끼우고, 그 밖에 <code>Client()</code>, <code>GetAot(ctx)</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
 
+        <h3 id="bot-prefs">즐겨찾기·고정·키워드</h3>
+        <pre><code data-lang="go">favorites, err := bot.FavoriteChannels(ctx)    // favorite_items의 c_&lt;chatID&gt;
+pinned, err := bot.PinnedChannels(ctx)         // pinned_chatrooms (없으면 빈 슬라이스)
+keywords, err := bot.NotificationKeywords(ctx) // notificationKeyword, 쉼표로 나눔</code></pre>
+        <p><code>adb</code>로 <code>/data/data/com.kakao.talk/files/datastore/Feature_DataStore.pref.preferences_pb</code>를 읽어 외부 protobuf 의존성 없이 디코딩합니다. 방 목록은 즐겨찾기·고정 순서 그대로 <code>*Channel</code>로 돌려주고 봇에 묶습니다. <code>adb</code>가 없거나 기기가 붙어 있지 않으면 오류입니다.</p>
+
         <h3 id="bot-concurrency">동시성</h3>
         <p>핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 <code>WithMaxConcurrent</code>(기본 64) 안에서 유지됩니다. 수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣고, 같은 방(<code>channelID</code>)은 큐에서 하나씩 꺼내 순서대로 실행하며 다른 방은 병렬로 돕니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다.</p>
         <p><code>Close()</code>는 <code>closed</code>를 닫고 이벤트 스트림을 끊은 뒤 실행 중인 핸들러가 끝날 때까지(기본 5초, <code>WithDrainTimeout</code>) 기다렸다가 gRPC 연결을 닫습니다. 핸들러에서 마지막 <code>Reply</code>까지 마칠 수 있습니다. 대기 시간을 직접 정하려면 <code>CloseContext(ctx)</code>, 제한 없이 기다리려면 <code>Wait()</code>를 쓰고, <code>Start(ctx)</code>도 반환 전에 같은 대기를 합니다.</p>
@@ -284,7 +295,7 @@ bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code>
 )</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="ChatContext 채팅 Reply ReplyMarkdown ReplyMedia ReplyImage WithThread WithTarget WithContext GetSource GetPrevChat GetNextChat GetThreadChats GetReadMembers GetMentions GetProfileImageURL IsNormal IsPhoto IsReply MarkAsRead">
+      <section class="doc-sec" data-search data-keywords="ChatContext 채팅 Reply ReplyMarkdown ReplyMedia ReplyImage WithThread WithTarget WithContext GetSource GetPrevChat GetNextChat GetThreadChats GetReadMembers GetMentions GetProfileImageURL IsNormal IsPhoto IsReply MarkAsRead ReplyMiniEmoji ReplyProfile ReplyContact LongText ProfileLinkID profile_link_id">
         <h2 id="chat">ChatContext</h2>
         <p>수신 메시지 하나입니다. 루트 패키지에서는 <code>mio.Chat</code>과 같은 타입입니다.</p>
         <table>
@@ -293,11 +304,14 @@ bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code>
             <tr><td><code>ID</code></td><td>메시지 ID</td></tr>
             <tr><td><code>ThreadID</code>, <code>IsThread</code></td><td>스레드 원본 ID (아니면 0)</td></tr>
             <tr><td><code>Channel</code>, <code>User</code></td><td>보낸 방과 사람</td></tr>
-            <tr><td><code>Message</code>, <code>Text</code></td><td>본문</td></tr>
+            <tr><td><code>ProfileLinkID</code></td><td>보낸 사람의 오픈채팅 프로필 링크 ID(<code>profile_link_id</code>) — 프로토에 있으면 그대로, 없으면 <code>open_chat_member</code>에서 1회 조회(캐시), 일반방은 0</td></tr>
+            <tr><td><code>Message</code>, <code>Text</code></td><td>본문 — <code>Text</code>는 <code>sd: true</code> LongText면 전체 본문으로 채워짐</td></tr>
             <tr><td><code>Command</code>, <code>Param</code>, <code>Args</code></td><td>첫 토큰 / 나머지 / 나눈 조각</td></tr>
             <tr><td><code>Attachment</code>, <code>Raw</code></td><td>첨부 JSON / 원본 <code>MessageEvent</code></td></tr>
           </tbody>
         </table>
+
+        <p>카톡이 4,000자를 넘겨 <code>.txt</code>로 올린 LongText(<code>attachment.sd == true</code>)는 <code>adb</code>로 앱 캐시(<code>/data/media/0/Android/data/com.kakao.talk/contents/...</code>)를 읽어 <code>Text</code>를 전체 본문으로 채웁니다. <code>Message</code>는 잘린 미리보기 그대로이고, 읽지 못하면 앞 3,999자 미리보기를 유지하고 로그만 남깁니다(<code>adb</code> 필요).</p>
 
         <h3 id="chat-type">종류</h3>
         <p><code>IsNormal</code>·<code>IsPhoto</code>·<code>IsVideo</code>·<code>IsAudio</code>·<code>IsFile</code>·<code>IsReply</code>·<code>IsMultiPhoto</code>·<code>IsEmoticon</code>으로 확인합니다. 멘션은 <code>IsMention</code>이고, 전체 멘션도 <code>true</code>입니다.</p>
@@ -307,8 +321,13 @@ bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code>
 c.Reply("텍스트", mio.WithThread(threadID)) // 스레드
 c.Reply("텍스트", mio.WithTarget("내 채팅방")) // 다른 방
 c.ReplyMedia("./image.png")                 // 이미지·파일
-c.ReplyImageBytes("chart.png", png)</code></pre>
-        <p><code>c.Context()</code>는 핸들러에 전달된 컨텍스트입니다. 다른 <code>ctx</code>로 같은 요청을 다루려면 <code>c.WithContext(ctx)</code>로 복사본을 만듭니다(<code>net/http</code>의 <code>Request.WithContext</code>와 같음). 이름에 <code>*Context</code>·<code>*To</code>가 붙던 메서드는 옵션으로 통합됐습니다.</p>
+c.ReplyImageBytes("chart.png", png)
+c.ReplyMarkdownTo("내 채팅방", "**굵게**")   // 다른 방 마크다운
+c.ReplyLocation(mio.Location{Lat: 37.5219, Lon: 126.9245, Title: "여의도공원", Address: "서울 영등포구 여의공원로 68"})
+c.ReplyMiniEmoji("(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})
+c.ReplyProfile(mio.ProfileCard{UserID: "436552423", NickName: "당당당"})
+c.ReplyContact(mio.Contact{Name: "홍길동", Phone: "010-1234-5678"})</code></pre>
+        <p><code>c.Context()</code>는 핸들러에 전달된 컨텍스트입니다. 다른 <code>ctx</code>로 같은 요청을 다루려면 <code>c.WithContext(ctx)</code>로 복사본을 만듭니다(<code>net/http</code>의 <code>Request.WithContext</code>와 같음). <code>*Context</code> 메서드는 옵션으로 통합됐고, 다른 방을 첫 인자로 받는 마크다운·위치·미니임티·프로필·연락처는 <code>ReplyMarkdownTo</code>·<code>ReplyRawMarkdownTo</code>·<code>ReplyLocationTo</code>·<code>ReplyMiniEmojiTo</code>·<code>ReplyProfileTo</code>·<code>ReplyContactTo</code>입니다.</p>
 
         <h3 id="chat-query">조회</h3>
         <pre><code data-lang="go">if src, _ := c.GetSource(); src != nil { // 답장이면 원본
@@ -324,7 +343,7 @@ prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
 }</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage SendKakaoLink WithThread WithTarget WithCount WithLimit MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
+      <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage SendKakaoLink WithThread WithTarget WithCount WithLimit MarkAsRead Enter ENTER_CHAT_ROOM SplashActivity chatRoomId adb EnterChannel GetMembers GetMemberIDs Member 오픈채팅 일반방 팀채팅 link_id profile_link_id GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
         <h2 id="channel">Channel</h2>
         <p>방 하나입니다. <code>Bot.GetChannel</code>·<code>Bot.GetChannels</code>·<code>Bot.GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
         <pre><code data-lang="go">ch, err := bot.GetChannel(ctx, 123456789)
@@ -337,7 +356,28 @@ ch.MarkAsRead(ctx)
 
 recent, _ := ch.GetRecentChats(ctx, mio.WithCount(10))
 backlog, _ := ch.GetChatLog(ctx, 0, mio.WithLimit(50)) // sinceID 이후 50개</code></pre>
-        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다.</p>
+        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다.</p>        <p><code>Enter(ctx)</code>는 그 방을 카톡 앱으로 엽니다. <code>adb</code>로 <code>ENTER_CHAT_ROOM</code> 인텐트(<code>SplashActivity</code>, <code>chatRoomId</code>)를 보내고, <code>adb</code>가 없거나 인텐트가 실패하면 <code>arisa2</code>의 <code>EnterChannel</code>(구버전 경로)로 넘어갑니다.</p>
+
+        <h3 id="channel-members">멤버</h3>
+        <pre><code data-lang="go">members, err := ch.GetMembers(ctx)
+for _, m := range members {
+    log.Println(m.ID, m.Nickname, m.Type, m.LinkID, m.RoomLinkID, m.Active)
+}
+
+ids, err := ch.GetMemberIDs(ctx) // chat_rooms.active_member_ids만 읽는 가벼운 ID 슬라이스
+log.Println(ch.LinkID)           // 오픈채팅방 링크 ID (일반방은 0)</code></pre>
+        <p><code>GetMembers(ctx)</code>는 방 종류에 맞는 멤버 전부를 <code>*Member</code>로 돌려줍니다. 오픈채팅은 <code>db2.open_chat_member</code>를 1번 조회하고 닉네임·프로필 사진 3종은 행의 <code>enc</code>로만 복호화하며 <code>user_id</code>를 넘기지 않고 8개씩 병렬로 처리합니다. 일반방·팀채팅은 <code>chat_rooms.active_member_ids</code>와 <code>user.user</code>, 역할은 <code>warehouse_info</code>의 <code>host_id</code>·<code>staff</code>에서 읽습니다. 행이 없으면 <code>nil, nil</code>입니다.</p>
+        <table>
+          <thead><tr><th>Member 필드</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td><code>ID</code>, <code>Nickname</code></td><td>유저 ID(<code>open_chat_member.user_id</code> 또는 <code>active_member_ids</code>)와 그 방에서 쓰는 닉네임</td></tr>
+            <tr><td><code>Type</code>, <code>LinkMemberType</code></td><td>역할(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>)과 원본 <code>link_member_type</code></td></tr>
+            <tr><td><code>ProfileImageURL</code>, <code>FullProfileImageURL</code>, <code>OriginalProfileImageURL</code></td><td>프로필 사진 3종</td></tr>
+            <tr><td><code>LinkID</code>, <code>RoomLinkID</code></td><td>그 사람의 오픈링크 프로필 ID(<code>profile_link_id</code>)와 방 링크 ID(<code>link_id</code>)</td></tr>
+            <tr><td><code>Privilege</code>, <code>Report</code>, <code>Active</code></td><td>권한·신고 여부와 <code>open_chat_member.type</code>이 1000인지(나간 멤버는 <code>false</code>)</td></tr>
+          </tbody>
+        </table>
+        <p><code>Channel.LinkID</code>는 오픈채팅방의 <code>link_id</code>입니다. <code>GetAllChannels</code>·<code>GetChannel</code>·<code>FavoriteChannels</code>·<code>PinnedChannels</code>와 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 비어 있으면 <code>chat_rooms.link_id</code>를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="마크다운 markdown richText ReplyMarkdown ReplyRawMarkdown RichText adb 굵게 기울임 취소선">
@@ -362,6 +402,92 @@ bot.ReplyRawMarkdown(int64(465883954619222), "굵게", rich) // ID</code></pre>
         <p><code>Bot</code>은 첫 인자가 방이고 <code>ReplyMarkdown[T Target](target T, text string, opts ...SendOption)</code>·<code>ReplyRawMarkdown[T Target](target T, text string, rich RichText, opts ...SendOption)</code>입니다. <code>ChatContext</code>는 현재 방으로 보내고, 다른 방은 <code>WithTarget(방)</code>으로 지정합니다. 방은 이름(<code>string</code>)이나 ID(<code>int64</code>)를 그대로 넘깁니다. <code>WithThread</code>는 마크다운 인텐트에 스레드 필드가 없어 적용되지 않습니다.</p>
         <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다. 백틱은 서식 표식이 아니라 글자 그대로 남습니다.</p>
         <p>두 메서드 모두 서식은 adb로 카톡 앱에 공유 인텐트를 넘겨 보냅니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다.</p>
+      </section>
+
+      <section class="doc-sec" data-search data-keywords="위치 location 지도 Location ReplyLocation ReplyLocationTo Lat Lon Title Address text/location 16 지도 첨부">
+        <h2 id="location">위치</h2>
+        <p><code>mio.Location</code>으로 카톡 지도 첨부(type 16, <code>text/location</code>)를 보냅니다. 위도·경도는 <code>Lat</code>·<code>Lon</code>, 말풍선에 뜨는 이름과 주소는 <code>Title</code>·<code>Address</code>입니다.</p>
+        <pre><code data-lang="go">loc := mio.Location{
+    Lat:     37.5219,
+    Lon:     126.9245,
+    Title:   "여의도공원",
+    Address: "서울 영등포구 여의공원로 68",
+}
+
+c.ReplyLocation(loc)                 // 이 방
+c.ReplyLocationTo("내 채팅방", loc)  // 다른 방
+bot.ReplyLocation(ctx, int64(465883954619222), loc)</code></pre>
+        <p>첨부는 카톡 <code>LocationAttachment</code> 스키마 그대로 <code>{"lat":37.5219,"lng":126.9245,"t":"여의도공원","a":"서울 영등포구 여의공원로 68","c":false}</code>로 만들고, 본문은 앱이 <code>여의도공원 (서울 영등포구 여의공원로 68)</code>과 지도 링크로 채웁니다.</p>
+        <table>
+          <thead><tr><th>메서드</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td><code>ReplyLocation(loc)</code></td><td>이 방으로</td></tr>
+            <tr><td><code>ReplyLocationTo(방, loc)</code></td><td>방을 이름·ID로 지정</td></tr>
+            <tr><td><code>Bot.ReplyLocation(ctx, 방, loc)</code></td><td>핸들러 밖에서</td></tr>
+          </tbody>
+        </table>
+        <p>위도 <code>-90</code>~<code>90</code>, 경도 <code>-180</code>~<code>180</code> 밖이거나 <code>NaN</code>·<code>Inf</code>면 보내지 않고 오류를 돌려줍니다. <code>Lat</code>·<code>Lon</code>이 0이고 <code>Title</code>·<code>Address</code>까지 비면 빈 위치로 보고 거부합니다. 마크다운과 같이 adb 공유 인텐트를 쓰므로 <code>adb</code>가 필요하고 <code>ADB_PATH</code>·<code>ADB_SERIAL</code>을 따릅니다.</p>
+      </section>
+
+      <section class="doc-sec" data-search data-keywords="미니이모티콘 미니임티 miniemoji MiniEmoji ReplyMiniEmoji ReplyMiniEmojiTo emojis EmojiAttachment total_item total_len at len 임티">
+        <h2 id="miniemoji">미니이모티콘</h2>
+        <p><code>mio.MiniEmoji</code>로 카톡 미니이모티콘(type 1, <code>attachment.emojis</code>)을 본문과 함께 보냅니다. <code>ID</code>는 임티 식별자, <code>At</code>은 글자 위치, <code>Len</code>은 차지하는 글자 수입니다.</p>
+        <pre><code data-lang="go">emoji := mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3}
+
+c.ReplyMiniEmoji("(손)", emoji)                 // 이 방
+c.ReplyMiniEmojiTo("내 채팅방", "(손)", emoji)  // 다른 방
+bot.ReplyMiniEmoji(ctx, int64(465883954619222), "(손)", emoji)</code></pre>
+        <p>본문은 <code>(손)</code> 같은 대체 텍스트이고, 첨부는 카톡 <code>EmojiAttachment</code> 스키마 그대로 <code>{"emojis":{"items":[{"at":[1],"id":"1200281_009","len":3}],"total_item":1,"total_len":3}}</code>입니다. <code>total_item</code>은 임티 개수, <code>total_len</code>은 각 임티의 <code>Len</code>×<code>At</code> 개수 합계로 자동으로 채웁니다.</p>
+        <table>
+          <thead><tr><th>메서드</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td><code>ReplyMiniEmoji(본문, 임티...)</code></td><td>이 방으로</td></tr>
+            <tr><td><code>ReplyMiniEmojiTo(방, 본문, 임티...)</code></td><td>방을 이름·ID로 지정</td></tr>
+            <tr><td><code>Bot.ReplyMiniEmoji(ctx, 방, 본문, 임티...)</code></td><td>핸들러 밖에서</td></tr>
+          </tbody>
+        </table>
+        <p>본문이 비었거나 임티가 하나도 없으면 보내지 않고 오류를 돌려줍니다. <code>ID</code>가 비었거나 <code>At</code>이 비었거나 <code>Len</code>이 0 이하인 임티가 하나라도 있으면 보내기 전에 거부합니다. 마크다운과 같이 adb 공유 인텐트(<code>text/plain</code>)를 쓰므로 <code>adb</code>가 필요합니다.</p>
+      </section>
+
+      <section class="doc-sec" data-search data-keywords="프로필 profile ProfileCard ReplyProfile ReplyProfileTo userId nickName statusMessage profileImageUrl fullProfileImageUrl 17 프로필 카드">
+        <h2 id="profile">프로필</h2>
+        <p><code>mio.ProfileCard</code>로 카톡 프로필 카드(type 17)를 보냅니다. <code>UserID</code>와 <code>NickName</code>은 필수이고, <code>StatusMessage</code>·<code>ProfileImageURL</code>·<code>FullProfileImageURL</code>은 있을 때만 싣습니다.</p>
+        <pre><code data-lang="go">card := mio.ProfileCard{
+    UserID:        "436552423",
+    NickName:      "당당당",
+    StatusMessage: "이게 왜됨",
+}
+
+c.ReplyProfile(card)                 // 이 방
+c.ReplyProfileTo("내 채팅방", card)  // 다른 방
+bot.ReplyProfile(ctx, int64(465883954619222), card)</code></pre>
+        <p>첨부는 <code>{"userId":436552423,"nickName":"당당당","statusMessage":"이게 왜됨",...}</code>이고, 말풍선 본문은 앱이 <code>카카오톡 프로필</code>로 채웁니다. <code>accessPermit</code>은 보내는 시점에 서버가 새로 발급하므로 넣지 않습니다.</p>
+        <p><code>UserID</code>가 비었거나 숫자가 아니거나 0 이하이면, <code>NickName</code>이 비면 보내지 않고 오류를 돌려줍니다. 보내는 첨부의 <code>userId</code>는 숫자로 나갑니다. 프로필 카드는 <code>ACTION_SEND_CHAT_MESSAGE</code> 인텐트에 <code>EXTRA_CHAT_MESSAGE_TYPE_VALUE=17</code>을 실어 보냅니다(<code>text/profile</code> MIME은 앱이 일반 텍스트로 처리합니다).</p>
+      </section>
+
+      <section class="doc-sec" data-search data-keywords="연락처 contact Contact ReplyContact ReplyContactTo vCard vcf text/x-vcard fileprovider 4 연락처 카드 Name Phone Fax Email">
+        <h2 id="contact">연락처</h2>
+        <p><code>mio.Contact</code>로 연락처 카드(type 4, <code>text/x-vcard</code>)를 보냅니다. <code>Name</code>·<code>Phone</code>·<code>Fax</code>·<code>Email</code>로 vCard 3.0을 만들어 기기에 잠깐 올린 뒤 공유하고, 보내고 나면 임시 파일을 지웁니다.</p>
+        <pre><code data-lang="go">ct := mio.Contact{
+    Name:  "홍길동",
+    Phone: "010-1234-5678",
+    Fax:   "02-123-4567",
+    Email: "hong@example.com",
+}
+
+c.ReplyContact(ct)                 // 이 방
+c.ReplyContactTo("내 채팅방", ct)  // 다른 방
+bot.ReplyContact(ctx, int64(465883954619222), ct)</code></pre>
+        <p>말풍선 본문은 vCard의 <code>FN</code>(이름)이고, 첨부는 카톡이 <code>.vcard</code>를 CDN에 올린 뒤 채운 <code>{"name":"홍길동","url":"...","k":"...vcard",...}</code>입니다.</p>
+        <table>
+          <thead><tr><th>메서드</th><th>설명</th></tr></thead>
+          <tbody>
+            <tr><td><code>ReplyContact(연락처)</code></td><td>이 방으로</td></tr>
+            <tr><td><code>ReplyContactTo(방, 연락처)</code></td><td>방을 이름·ID로 지정</td></tr>
+            <tr><td><code>Bot.ReplyContact(ctx, 방, 연락처)</code></td><td>핸들러 밖에서</td></tr>
+          </tbody>
+        </table>
+        <p>네 필드가 전부 비면 보내지 않고 오류를 돌려줍니다(<code>Name</code>이 비면 <code>Phone</code>·<code>Fax</code>·<code>Email</code> 순서로 첫 값을 이름으로 씁니다). 값 안의 줄바꿈(<code>\r</code>, <code>\n</code>)은 <code>\n</code>으로 바꾸고 <code>\</code>·<code>;</code>·<code>,</code>는 이스케이프합니다. 파일 공유에는 기기의 <code>io.zugu.fileprovider</code>가 필요하고, 없으면 <code>Error: io.zugu.fileprovider is not installed ...</code>가 담긴 <code>*AdbError</code>를 돌려줍니다. vCard는 <code>/sdcard/Download/mio-contact.vcf</code>에 잠깐 쓰고 전송 8초 뒤 지웁니다. 카톡은 받은 <code>.vcard</code>를 카드로 다시 직렬화하면서 이름·전화·팩스·이메일만 남깁니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="피드 feed FeedEvent OnFeed OnDelete OnInvite OnLeave IsKicked OnKick OnJoin OnRevised DeleteFunc JoinFunc LeaveFunc KickFunc InviteFunc RevisedFunc 삭제 수정 입장 퇴장 강퇴 초대">
@@ -467,10 +593,11 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
 
       <section class="doc-sec" data-search data-keywords="타입 types MessageEvent User MessageType 상수 MessageTypeText MessageTypeImage MessageTypeVideo MessageTypeAudio MessageTypeFile MessageTypeReply MessageTypeFeed MessageTypeFeedOld PhotoAttachment ChatFunc FeedFunc AnyHandler MiddlewareFunc">
         <h2 id="types">타입</h2>
-        <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>.</p>
+        <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>. <strong>Member</strong> — <code>Channel.GetMembers</code>가 돌려주는 방 멤버로 <code>ID</code>, <code>Nickname</code>, <code>Type</code>, <code>LinkMemberType</code>, 프로필 사진 3종, <code>LinkID</code>(<code>profile_link_id</code>), <code>RoomLinkID</code>(<code>link_id</code>), <code>Privilege</code>, <code>Report</code>, <code>Active</code>를 가집니다.</p>
+        <p><strong>Location</strong> — <code>Lat</code>, <code>Lon</code>, <code>Title</code>, <code>Address</code>. <strong>MiniEmoji</strong> — <code>ID</code>, <code>At</code>, <code>Len</code>. <strong>ProfileCard</strong> — <code>UserID</code>(숫자 문자열), <code>NickName</code>, <code>StatusMessage</code>, <code>ProfileImageURL</code>, <code>FullProfileImageURL</code>. <strong>Contact</strong> — <code>Name</code>, <code>Phone</code>, <code>Fax</code>, <code>Email</code>.</p>
         <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>MultiPhoto()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code>·<code>Mentions()</code>·<code>MentionIDs()</code> 같은 첨부 접근자를 가집니다. 실제 카톡 DB의 첨부는 <code>{&quot;k&quot;…,&quot;mt&quot;:&quot;image/png&quot;…}</code>처럼 최상위에 바로 오므로, 접근자는 중첩 키가 없으면 최상위 첨부를 읽습니다. <code>Photo()</code>·<code>Video()</code>는 <code>mt</code>로 판별하고, <code>File()</code>은 <code>name</code>+<code>size</code>, <code>Audio()</code>는 <code>k</code>+<code>d</code>+<code>url</code>, <code>Emoticon()</code>은 <code>path</code>+<code>alt</code>(또는 <code>name</code>)로 판별합니다. 첨부 구조체(<code>PhotoAttachment</code>, <code>FileAttachment</code>, <code>ReplyAttachment</code> 등)는 루트 <code>mio</code>에도 별칭 타입으로 있습니다.</p>
         <p><strong>Target</strong> — <code>interface{ ~int | ~int32 | ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>~string</code>·<code>~[]byte</code>·<code>~[]string</code>·<code>MediaFile</code>·<code>~[]MediaFile</code>을 받는 제약입니다. <code>type Path string</code> 같은 명명 타입도 그대로 넘길 수 있습니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>PanicFunc</strong> — <code>~func(*PanicInfo) | ~func(*PanicInfo) error</code>. <strong>PanicInfo</strong> — <code>Where string</code>, <code>Value any</code>, <code>Stack []byte</code>, <code>Chat *ChatContext</code>(피드 패닉이면 <code>nil</code>), <code>ChannelID int64</code>, <code>MessageID int64</code>. <strong>FlexInt64</strong> — 숫자와 문자열을 모두 받는 정수 타입(<code>Int64()</code>·<code>String()</code>). <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>·<code>OnE</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
-        <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>. 메시지 종류는 <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeVideo</code> = 3, <code>MessageTypeAudio</code> = 5, <code>MessageTypeFile</code> = 18, <code>MessageTypeReply</code> = 26, <code>MessageTypeFeed</code> = 71, <code>MessageTypeFeedOld</code> = 78입니다.</p>
+        <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>. 메시지 종류는 <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeVideo</code> = 3, <code>MessageTypeContact</code> = 4, <code>MessageTypeAudio</code> = 5, <code>MessageTypeLocation</code> = 16, <code>MessageTypeProfile</code> = 17, <code>MessageTypeFile</code> = 18, <code>MessageTypeReply</code> = 26, <code>MessageTypeFeed</code> = 71, <code>MessageTypeFeedOld</code> = 78입니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="오류 에러 Sentinel errors.Is errors.As PanicError ErrNoClient ErrNilChannel ErrNilChat ErrChannelNoClient ErrInvalidChannelID ErrEmptyTarget ErrChannelNotFound ErrKakaoLink 문제 해결 connection refused channel not found adb panic">
@@ -499,6 +626,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
             <tr><td><code>channel not found</code></td><td>방 이름이 정확히 일치하지 않음</td></tr>
             <tr><td><code>unknown event</code> · <code>unsupported handler type</code></td><td><code>On</code> 인자 확인 (panic, <code>OnE</code>는 error)</td></tr>
             <tr><td><code>… requires adb …</code> · <code>no online adb device</code></td><td>adb 미설치·기기 미연결·미승인</td></tr>
+            <tr><td><code>AdbError</code></td><td>adb 인텐트 전송 실패 — <code>Serial</code>·<code>Output</code>·<code>Err</code>를 <code>errors.As</code>로 꺼냄</td></tr>
             <tr><td><code>markdown message is empty</code></td><td>마크다운 본문이 공백뿐</td></tr>
             <tr><td>핸들러 panic</td><td>로그에 <code>debug.Stack()</code>과 함께 남기고 <code>OnPanic</code> 핸들러에 <code>PanicInfo</code> 전달</td></tr>
           </tbody>
@@ -507,7 +635,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.28 · Apache-2.0</span>
+        <span>mio v0.1.29 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

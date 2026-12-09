@@ -15,14 +15,17 @@ import (
 )
 
 const (
-	MessageTypeText    int32 = 1
-	MessageTypeImage   int32 = 2
-	MessageTypeVideo   int32 = 3
-	MessageTypeAudio   int32 = 5
-	MessageTypeFile    int32 = 18
-	MessageTypeReply   int32 = 26
-	MessageTypeFeed    int32 = 71
-	MessageTypeFeedOld int32 = 78
+	MessageTypeText     int32 = 1
+	MessageTypeImage    int32 = 2
+	MessageTypeVideo    int32 = 3
+	MessageTypeContact  int32 = 4
+	MessageTypeAudio    int32 = 5
+	MessageTypeLocation int32 = 16
+	MessageTypeProfile  int32 = 17
+	MessageTypeFile     int32 = 18
+	MessageTypeReply    int32 = 26
+	MessageTypeFeed     int32 = 71
+	MessageTypeFeedOld  int32 = 78
 )
 
 type MediaMode int32
@@ -134,9 +137,19 @@ type Channel struct {
 	V                  map[string]any
 }
 
-type ChannelMembers struct {
-	ChannelID       int64
-	ActiveMemberIDs []int64
+type Member struct {
+	ID                      int64
+	Nickname                string
+	Type                    string
+	LinkMemberType          int
+	ProfileImageURL         string
+	FullProfileImageURL     string
+	OriginalProfileImageURL string
+	LinkID                  int64
+	RoomLinkID              int64
+	Privilege               int
+	Report                  int
+	Active                  bool
 }
 
 type Credential struct {

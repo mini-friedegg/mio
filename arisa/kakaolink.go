@@ -144,7 +144,7 @@ func (k *KakaoLink) resetSession() {
 	k.sessionMu.Unlock()
 }
 
-func (k *KakaoLink) Init(ctx context.Context, opts ...CallOption) error {
+func (k *KakaoLink) Init(ctx context.Context) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
 	}

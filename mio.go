@@ -44,13 +44,17 @@ type (
 	MediaOption    = arisa.MediaOption
 	Attachment     = arisa.Attachment
 	RichText       = arisa.RichText
+	Location       = arisa.Location
+	MiniEmoji      = arisa.MiniEmoji
+	ProfileCard    = arisa.ProfileCard
+	Contact        = arisa.Contact
 	Target         = arisa.Target
 	MediaInput     = arisa.MediaInput
 	JSONNumber     = arisa.JSONNumber
 	FlexInt64      = arisa.FlexInt64
 	User           = arisa.User
 	Channel        = arisa.Channel
-	ChannelMembers = arisa.ChannelMembers
+	Member         = arisa.Member
 	MessageEvent   = arisa.MessageEvent
 	FeedEvent      = arisa.FeedEvent
 	Event          = arisa.Event
@@ -86,14 +90,17 @@ const (
 	MediaSingle   = arisa.MediaSingle
 	MediaMultiple = arisa.MediaMultiple
 
-	MessageTypeText    = arisa.MessageTypeText
-	MessageTypeImage   = arisa.MessageTypeImage
-	MessageTypeVideo   = arisa.MessageTypeVideo
-	MessageTypeAudio   = arisa.MessageTypeAudio
-	MessageTypeFile    = arisa.MessageTypeFile
-	MessageTypeReply   = arisa.MessageTypeReply
-	MessageTypeFeed    = arisa.MessageTypeFeed
-	MessageTypeFeedOld = arisa.MessageTypeFeedOld
+	MessageTypeText     = arisa.MessageTypeText
+	MessageTypeImage    = arisa.MessageTypeImage
+	MessageTypeVideo    = arisa.MessageTypeVideo
+	MessageTypeAudio    = arisa.MessageTypeAudio
+	MessageTypeContact  = arisa.MessageTypeContact
+	MessageTypeLocation = arisa.MessageTypeLocation
+	MessageTypeProfile  = arisa.MessageTypeProfile
+	MessageTypeFile     = arisa.MessageTypeFile
+	MessageTypeReply    = arisa.MessageTypeReply
+	MessageTypeFeed     = arisa.MessageTypeFeed
+	MessageTypeFeedOld  = arisa.MessageTypeFeedOld
 
 	KakaoLinkSearchAll       = arisa.KakaoLinkSearchAll
 	KakaoLinkSearchFriends   = arisa.KakaoLinkSearchFriends

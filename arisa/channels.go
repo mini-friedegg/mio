@@ -14,6 +14,7 @@ import (
 const (
 	allChannelsPageSize = 200
 	allChannelsBatch    = 200
+	chatRoomColumns     = "id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint"
 )
 
 func (b *Bot) GetAllChannels(ctx context.Context) ([]*Channel, error) {
@@ -69,7 +70,47 @@ func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 
 	channels := make([]*Channel, 0, len(rows))
 	for i, row := range rows {
-		channels = append(channels, c.channelFromFields(fields[i], row, openNames, nicknames))
+		ch := c.channelFromFields(fields[i], row, openNames, nicknames)
+		c.fillLinkID(ctx, ch)
+		channels = append(channels, ch)
+	}
+	return channels, nil
+}
+
+func (c *Client) channelsByIDs(ctx context.Context, ids []int64) ([]*Channel, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	sql := fmt.Sprintf("SELECT %s FROM chat_rooms WHERE id IN (%s)", chatRoomColumns, idPlaceholders(len(ids)))
+	rows, err := c.rawQuery(ctx, sql, len(ids), int64Params(ids)...)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+
+	fields := make([]chatRowFields, len(rows))
+	var linkIDs, displayIDs []int64
+	for i, row := range rows {
+		fields[i] = chatRowFieldsOf(row)
+		linkIDs = appendUniqueID(linkIDs, fields[i].linkID)
+		for _, id := range fields[i].displayIDs {
+			displayIDs = appendUniqueID(displayIDs, id)
+		}
+	}
+
+	openNames := c.openLinkNames(ctx, linkIDs)
+	nicknames := c.userNicknames(ctx, displayIDs)
+
+	byID := make(map[int64]*Channel, len(rows))
+	for i, row := range rows {
+		ch := c.channelFromFields(fields[i], row, openNames, nicknames)
+		c.fillLinkID(ctx, ch)
+		byID[ch.ID] = ch
+	}
+	channels := make([]*Channel, 0, len(byID))
+	for _, id := range ids {
+		if ch := byID[id]; ch != nil {
+			channels = append(channels, ch)
+		}
 	}
 	return channels, nil
 }
@@ -79,8 +120,8 @@ func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 	lastID := int64(math.MinInt64)
 	for {
 		sql := fmt.Sprintf(
-			"SELECT id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint FROM chat_rooms WHERE id > ? ORDER BY id ASC LIMIT %d",
-			allChannelsPageSize,
+			"SELECT %s FROM chat_rooms WHERE id > ? ORDER BY id ASC LIMIT %d",
+			chatRoomColumns, allChannelsPageSize,
 		)
 		rows, err := c.rawQuery(ctx, sql, allChannelsPageSize, lastID)
 		if err != nil {
@@ -309,6 +350,13 @@ func nicknameJoin(ids []int64, nicknames map[int64]string) string {
 		}
 	}
 	return strings.Join(names, ", ")
+}
+
+func appendUniqueID(ids []int64, id int64) []int64 {
+	if id == 0 || slices.Contains(ids, id) {
+		return ids
+	}
+	return append(ids, id)
 }
 
 func idBatches(ids []int64, size int) [][]int64 {

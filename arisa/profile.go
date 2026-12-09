@@ -42,7 +42,7 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 	return "", nil
 }
 
-func (c *ChatContext) GetProfileImageURL(opts ...CallOption) (string, error) {
+func (c *ChatContext) GetProfileImageURL() (string, error) {
 	if c == nil {
 		return "", ErrNilChat
 	}

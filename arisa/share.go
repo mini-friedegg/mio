@@ -1,0 +1,804 @@
+package arisa
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	jsonv2 "encoding/json/v2"
+)
+
+const (
+	defaultAdbPath   = "adb"
+	locationMimeType = "text/location"
+	contactMimeType  = "text/x-vcard"
+	contactFileName  = "mio-contact.vcf"
+	profileMessage   = "카카오톡 프로필"
+	profileAction    = "com.kakao.talk.action.ACTION_SEND_CHAT_MESSAGE"
+	fileProviderURL  = "content://io.zugu.fileprovider/sdcard/Download/"
+)
+
+const adbTimeout = 20 * time.Second
+
+var adbMu sync.Mutex
+
+type AdbError struct {
+	Serial string
+	Output string
+	Err    error
+}
+
+func (e *AdbError) Error() string {
+	if e == nil {
+		return "arisa: adb send"
+	}
+	detail := strings.TrimSpace(e.Output)
+	switch {
+	case e.Err == nil && detail == "":
+		return "arisa: adb send"
+	case e.Err == nil:
+		return "arisa: adb send: " + detail
+	case detail == "":
+		return "arisa: adb send: " + e.Err.Error()
+	}
+	return "arisa: adb send: " + e.Err.Error() + ": " + detail
+}
+
+func (e *AdbError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (rt RichText) attachment() Attachment {
+	if rt.Empty() {
+		return nil
+	}
+	return Attachment{"richText": rt}
+}
+
+func richTextJSON(rich RichText) (string, error) {
+	if rich.Empty() {
+		return "", nil
+	}
+	var b strings.Builder
+	b.Grow(32 + len(rich.Bold)*8 + len(rich.Italic)*8 + len(rich.Strike)*8)
+	b.WriteString(`{"richText":{`)
+	first := true
+	write := func(key string, set [][2]int) {
+		if len(set) == 0 {
+			return
+		}
+		if first {
+			first = false
+		} else {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"`)
+		b.WriteString(key)
+		b.WriteString(`":[`)
+		for i, span := range set {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('[')
+			b.WriteString(strconv.Itoa(span[0]))
+			b.WriteByte(',')
+			b.WriteString(strconv.Itoa(span[1]))
+			b.WriteByte(']')
+		}
+		b.WriteByte(']')
+	}
+	write("bold", rich.Bold)
+	write("italic", rich.Italic)
+	write("strike", rich.Strike)
+	b.WriteString("}}")
+	return b.String(), nil
+}
+
+func adbExecutable() (string, error) {
+	path := defaultAdbPath
+	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
+		path = value
+	}
+	if _, err := exec.LookPath(path); err != nil {
+		return "", fmt.Errorf("arisa: sending requires adb, but the %q executable was not found in PATH: %w", path, err)
+	}
+	return path, nil
+}
+
+func adbSerial(ctx context.Context, path string) (string, error) {
+	for _, name := range []string{"ADB_SERIAL", "ANDROID_SERIAL"} {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			return value, nil
+		}
+	}
+	serials, err := adbSerials(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	if len(serials) == 0 {
+		return "", errors.New("arisa: cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
+	}
+	return serials[0], nil
+}
+
+func adbSerials(ctx context.Context, path string) ([]string, error) {
+	ctx, cancel := withTimeout(ctx, adbTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, path, "devices").Output()
+	if err != nil {
+		return nil, fmt.Errorf("arisa: failed to query adb devices: %w", err)
+	}
+	var serials []string
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[1] != "device" {
+			continue
+		}
+		serials = append(serials, fields[0])
+	}
+	return serials, nil
+}
+
+func adbTarget(ctx context.Context) (string, string, error) {
+	path, err := adbExecutable()
+	if err != nil {
+		return "", "", err
+	}
+	serial, err := adbSerial(ctx, path)
+	if err != nil {
+		return "", "", err
+	}
+	return path, serial, nil
+}
+
+func runAdbIntent(ctx context.Context, path, serial, script string) error {
+	ctx, cancel := withTimeout(ctx, adbTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-s", serial, "shell", "sh", "-s")
+	cmd.Stdin = strings.NewReader(script)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Run(); err != nil {
+		return &AdbError{Serial: serial, Output: output.String(), Err: err}
+	}
+	result := output.String()
+	for _, failure := range []string{"Error:", "Exception", "Failure"} {
+		if strings.Contains(result, failure) {
+			return &AdbError{Serial: serial, Output: result}
+		}
+	}
+	return nil
+}
+
+func adbCommand(ctx context.Context, path, serial string, args ...string) ([]byte, error) {
+	ctx, cancel := withTimeout(ctx, adbTimeout)
+	defer cancel()
+	full := make([]string, 0, len(args)+2)
+	full = append(full, "-s", serial)
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, path, full...)
+	var output, failure bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &failure
+	if err := cmd.Run(); err != nil {
+		return nil, &AdbError{Serial: serial, Output: failure.String() + output.String(), Err: err}
+	}
+	return output.Bytes(), nil
+}
+
+func lockAdb(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	acquired := make(chan struct{})
+	go func() {
+		adbMu.Lock()
+		close(acquired)
+	}()
+	select {
+	case <-acquired:
+		return adbMu.Unlock, nil
+	case <-ctx.Done():
+		go func() {
+			<-acquired
+			adbMu.Unlock()
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+func adbIntentScript(channelID int64, text, attachment string) string {
+	body := []string{
+		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
+		"-a android.intent.action.SEND -t text/plain",
+		"--es android.intent.extra.TEXT " + shellQuote(text),
+		"--es EXTRA_CHAT_MESSAGE " + shellQuote(text),
+	}
+	if attachment != "" {
+		body = append(body, "--es EXTRA_CHAT_ATTACHMENT "+shellQuote(attachment))
+	}
+	return adbSendIntent(channelID, append(body, "--ei EXTRA_CHAT_MESSAGE_TYPE_VALUE 1"))
+}
+
+func locationIntentScript(channelID int64, attachment string) string {
+	return adbSendIntent(channelID, []string{
+		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
+		"-a android.intent.action.SEND -t " + locationMimeType,
+		"--es EXTRA_CHAT_ATTACHMENT " + shellQuote(attachment),
+		"--ei EXTRA_CHAT_MESSAGE_TYPE_VALUE " + strconv.FormatInt(int64(MessageTypeLocation), 10),
+	})
+}
+
+func adbSendIntent(channelID int64, body []string) string {
+	size := 96
+	for _, part := range body {
+		size += len(part) + 1
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for _, part := range body {
+		b.WriteString(part)
+		b.WriteByte(' ')
+	}
+	b.WriteString("--el key_id ")
+	b.WriteString(strconv.FormatInt(channelID, 10))
+	b.WriteString(" --ei key_type 1 --ez key_from_direct_share true\n")
+	return b.String()
+}
+
+func shellQuote(value string) string {
+	if !strings.Contains(value, "'") {
+		return "'" + value + "'"
+	}
+	var b strings.Builder
+	b.Grow(len(value) + 2)
+	b.WriteByte('\'')
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\'' {
+			b.WriteString(`'\''`)
+			continue
+		}
+		b.WriteByte(value[i])
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+func sendShare(ctx context.Context, channelID int64, attachment func() (string, error), script func(int64, string) string) error {
+	if channelID == 0 {
+		return ErrInvalidChannelID
+	}
+	body, err := attachment()
+	if err != nil {
+		return err
+	}
+	adbMu.Lock()
+	defer adbMu.Unlock()
+	path, serial, err := adbTarget(ctx)
+	if err != nil {
+		return err
+	}
+	return runAdbIntent(ctx, path, serial, script(channelID, body))
+}
+
+func textScript(text string) func(int64, string) string {
+	return func(channelID int64, attachment string) string {
+		return adbIntentScript(channelID, text, attachment)
+	}
+}
+
+func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
+	parsed := parseMarkdown(markdown)
+	return sendRawMarkdown(ctx, channelID, parsed.text, parsed.richText)
+}
+
+func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich RichText) error {
+	return sendShare(ctx, channelID, func() (string, error) {
+		if strings.TrimSpace(text) == "" {
+			return "", errors.New("arisa: markdown message is empty")
+		}
+		return richTextJSON(rich)
+	}, textScript(text))
+}
+
+func sendLocation(ctx context.Context, channelID int64, loc Location) error {
+	return sendShare(ctx, channelID, loc.attachmentJSON, locationIntentScript)
+}
+
+func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	cfg := newSendConfig(opts)
+	ctx := c.Context()
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
+	if err != nil {
+		return err
+	}
+	return sendMarkdown(ctx, channelID, text)
+}
+
+func chatReplyTo[T Target](c *ChatContext, target T, send func(context.Context, int64) error) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	ctx := c.Context()
+	ch, err := resolveChannel(ctx, c.client, c.bot, target)
+	if err != nil {
+		return err
+	}
+	return send(ctx, ch.ID)
+}
+
+func botReplyTo[T Target](ctx context.Context, b *Bot, target T, send func(context.Context, int64) error) error {
+	if b == nil {
+		return ErrNoClient
+	}
+	ctx = orBackground(ctx)
+	ch, err := resolveChannel(ctx, b.client, b, target)
+	if err != nil {
+		return err
+	}
+	return send(ctx, ch.ID)
+}
+
+func (c *ChatContext) ReplyMarkdownTo[T Target](target T, text string) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendMarkdown(ctx, channelID, text)
+	})
+}
+
+func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText, opts ...SendOption) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	cfg := newSendConfig(opts)
+	ctx := c.Context()
+	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
+	if err != nil {
+		return err
+	}
+	return sendRawMarkdown(ctx, channelID, text, rich)
+}
+
+func (c *ChatContext) ReplyRawMarkdownTo[T Target](target T, text string, rich RichText) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendRawMarkdown(ctx, channelID, text, rich)
+	})
+}
+
+func (b *Bot) ReplyMarkdown[T Target](ctx context.Context, target T, text string, opts ...SendOption) error {
+	if b == nil {
+		return ErrNoClient
+	}
+	ctx = orBackground(ctx)
+	cfg := newSendConfig(opts)
+	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
+	if err != nil {
+		return err
+	}
+	return sendMarkdown(ctx, channelID, text)
+}
+
+func (b *Bot) ReplyRawMarkdown[T Target](ctx context.Context, target T, text string, rich RichText, opts ...SendOption) error {
+	if b == nil {
+		return ErrNoClient
+	}
+	ctx = orBackground(ctx)
+	cfg := newSendConfig(opts)
+	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
+	if err != nil {
+		return err
+	}
+	return sendRawMarkdown(ctx, channelID, text, rich)
+}
+
+type Location struct {
+	Lat     float64
+	Lon     float64
+	Title   string
+	Address string
+}
+
+type locationAttachment struct {
+	Lat       float64 `json:"lat"`
+	Lng       float64 `json:"lng"`
+	Title     string  `json:"t"`
+	Address   string  `json:"a"`
+	Confirmed bool    `json:"c"`
+}
+
+func (loc Location) validate() error {
+	if math.IsNaN(loc.Lat) || math.IsNaN(loc.Lon) || math.IsInf(loc.Lat, 0) || math.IsInf(loc.Lon, 0) {
+		return errors.New("arisa: location coordinates must be finite numbers")
+	}
+	if loc.Lat < -90 || loc.Lat > 90 {
+		return fmt.Errorf("arisa: location latitude %v is out of range", loc.Lat)
+	}
+	if loc.Lon < -180 || loc.Lon > 180 {
+		return fmt.Errorf("arisa: location longitude %v is out of range", loc.Lon)
+	}
+	if loc.Lat == 0 && loc.Lon == 0 && strings.TrimSpace(loc.Title) == "" && strings.TrimSpace(loc.Address) == "" {
+		return errors.New("arisa: location is empty")
+	}
+	return nil
+}
+
+func (loc Location) attachmentJSON() (string, error) {
+	if err := loc.validate(); err != nil {
+		return "", err
+	}
+	raw, err := jsonv2.Marshal(locationAttachment{
+		Lat:     loc.Lat,
+		Lng:     loc.Lon,
+		Title:   loc.Title,
+		Address: loc.Address,
+	}, jsonMarshalOptions)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(raw), "\n"), nil
+}
+
+func (c *ChatContext) ReplyLocation(loc Location) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	return sendLocation(c.Context(), c.ChannelID(), loc)
+}
+
+func (c *ChatContext) ReplyLocationTo[T Target](target T, loc Location) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendLocation(ctx, channelID, loc)
+	})
+}
+
+func (b *Bot) ReplyLocation[T Target](ctx context.Context, target T, loc Location) error {
+	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
+		return sendLocation(ctx, channelID, loc)
+	})
+}
+
+type MiniEmoji struct {
+	ID  string
+	At  []int
+	Len int
+}
+
+type miniEmojiItem struct {
+	At  []int  `json:"at"`
+	ID  string `json:"id"`
+	Len int    `json:"len"`
+}
+
+type miniEmojiBody struct {
+	Items     []miniEmojiItem `json:"items"`
+	TotalItem int             `json:"total_item"`
+	TotalLen  int             `json:"total_len"`
+}
+
+type miniEmojiAttachment struct {
+	Emojis miniEmojiBody `json:"emojis"`
+}
+
+func (e MiniEmoji) validate() error {
+	if strings.TrimSpace(e.ID) == "" {
+		return errors.New("arisa: mini emoji id is empty")
+	}
+	if len(e.At) == 0 {
+		return errors.New("arisa: mini emoji needs at least one at position")
+	}
+	for _, at := range e.At {
+		if at < 0 {
+			return fmt.Errorf("arisa: mini emoji at %d is negative", at)
+		}
+	}
+	if e.Len <= 0 {
+		return fmt.Errorf("arisa: mini emoji len %d must be positive", e.Len)
+	}
+	return nil
+}
+
+func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("arisa: mini emoji message is empty")
+	}
+	if len(emojis) == 0 {
+		return "", errors.New("arisa: mini emoji message needs at least one emoji")
+	}
+	items := make([]miniEmojiItem, 0, len(emojis))
+	total := 0
+	for _, emoji := range emojis {
+		if err := emoji.validate(); err != nil {
+			return "", err
+		}
+		total += emoji.Len * len(emoji.At)
+		items = append(items, miniEmojiItem{At: emoji.At, ID: emoji.ID, Len: emoji.Len})
+	}
+	raw, err := jsonv2.Marshal(miniEmojiAttachment{Emojis: miniEmojiBody{
+		Items:     items,
+		TotalItem: len(items),
+		TotalLen:  total,
+	}}, jsonMarshalOptions)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(raw), "\n"), nil
+}
+
+func sendMiniEmoji(ctx context.Context, channelID int64, text string, emojis []MiniEmoji) error {
+	return sendShare(ctx, channelID, func() (string, error) {
+		return miniEmojiAttachmentJSON(text, emojis)
+	}, textScript(text))
+}
+
+func (c *ChatContext) ReplyMiniEmoji(text string, emojis ...MiniEmoji) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	return sendMiniEmoji(c.Context(), c.ChannelID(), text, emojis)
+}
+
+func (c *ChatContext) ReplyMiniEmojiTo[T Target](target T, text string, emojis ...MiniEmoji) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendMiniEmoji(ctx, channelID, text, emojis)
+	})
+}
+
+func (b *Bot) ReplyMiniEmoji[T Target](ctx context.Context, target T, text string, emojis ...MiniEmoji) error {
+	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
+		return sendMiniEmoji(ctx, channelID, text, emojis)
+	})
+}
+
+type ProfileCard struct {
+	UserID              string
+	NickName            string
+	StatusMessage       string
+	ProfileImageURL     string
+	FullProfileImageURL string
+}
+
+type profileAttachment struct {
+	UserID              int64  `json:"userId"`
+	NickName            string `json:"nickName"`
+	StatusMessage       string `json:"statusMessage,omitempty"`
+	ProfileImageURL     string `json:"profileImageUrl,omitempty"`
+	FullProfileImageURL string `json:"fullProfileImageUrl,omitempty"`
+}
+
+func (p ProfileCard) validate() (int64, error) {
+	id := strings.TrimSpace(p.UserID)
+	if id == "" {
+		return 0, errors.New("arisa: profile userId is empty")
+	}
+	number, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("arisa: profile userId %q is not a number", p.UserID)
+	}
+	if number <= 0 {
+		return 0, fmt.Errorf("arisa: profile userId %d must be positive", number)
+	}
+	if strings.TrimSpace(p.NickName) == "" {
+		return 0, errors.New("arisa: profile nickName is empty")
+	}
+	return number, nil
+}
+
+func (p ProfileCard) attachmentJSON() (string, error) {
+	userID, err := p.validate()
+	if err != nil {
+		return "", err
+	}
+	raw, err := jsonv2.Marshal(profileAttachment{
+		UserID:              userID,
+		NickName:            p.NickName,
+		StatusMessage:       p.StatusMessage,
+		ProfileImageURL:     p.ProfileImageURL,
+		FullProfileImageURL: p.FullProfileImageURL,
+	}, jsonMarshalOptions)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(raw), "\n"), nil
+}
+
+func profileIntentScript(channelID int64, attachment string) string {
+	return adbSendIntent(channelID, []string{
+		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
+		"-a " + profileAction,
+		"--es EXTRA_CHAT_MESSAGE " + shellQuote(profileMessage),
+		"--es EXTRA_CHAT_ATTACHMENT " + shellQuote(attachment),
+		"--ei EXTRA_CHAT_MESSAGE_TYPE_VALUE " + strconv.FormatInt(int64(MessageTypeProfile), 10),
+	})
+}
+
+func sendProfile(ctx context.Context, channelID int64, p ProfileCard) error {
+	return sendShare(ctx, channelID, p.attachmentJSON, profileIntentScript)
+}
+
+func (c *ChatContext) ReplyProfile(p ProfileCard) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	return sendProfile(c.Context(), c.ChannelID(), p)
+}
+
+func (c *ChatContext) ReplyProfileTo[T Target](target T, p ProfileCard) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendProfile(ctx, channelID, p)
+	})
+}
+
+func (b *Bot) ReplyProfile[T Target](ctx context.Context, target T, p ProfileCard) error {
+	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
+		return sendProfile(ctx, channelID, p)
+	})
+}
+
+type Contact struct {
+	Name  string
+	Phone string
+	Fax   string
+	Email string
+}
+
+func (ct Contact) validate() error {
+	if ct.empty() {
+		return errors.New("arisa: contact is empty")
+	}
+	return nil
+}
+
+func (ct Contact) empty() bool {
+	return strings.TrimSpace(ct.Name) == "" &&
+		strings.TrimSpace(ct.Phone) == "" &&
+		strings.TrimSpace(ct.Fax) == "" &&
+		strings.TrimSpace(ct.Email) == ""
+}
+
+func (ct Contact) displayName() string {
+	for _, value := range [4]string{ct.Name, ct.Phone, ct.Fax, ct.Email} {
+		if name := strings.TrimSpace(value); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+const vcardSpecials = "\\;,\r\n"
+
+func vcardEscape(value string) string {
+	if !strings.ContainsAny(value, vcardSpecials) {
+		return value
+	}
+	var b strings.Builder
+	b.Grow(len(value) + 8)
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; c {
+		case '\\', ';', ',':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '\r':
+			if i+1 < len(value) && value[i+1] == '\n' {
+				i++
+			}
+			b.WriteString(`\n`)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func writeVCardLine(b *strings.Builder, line string) {
+	if b.Len() > 0 {
+		b.WriteString("\r\n")
+	}
+	b.WriteString(line)
+}
+
+func writeVCardField(b *strings.Builder, prefix, value string) {
+	if b.Len() > 0 {
+		b.WriteString("\r\n")
+	}
+	b.WriteString(prefix)
+	b.WriteString(vcardEscape(value))
+}
+
+func writeVCardValue(b *strings.Builder, prefix, value string) {
+	if value = strings.TrimSpace(value); value != "" {
+		writeVCardField(b, prefix, value)
+	}
+}
+
+func (ct Contact) vCard() (string, error) {
+	if err := ct.validate(); err != nil {
+		return "", err
+	}
+	name := vcardEscape(ct.displayName())
+	var b strings.Builder
+	b.Grow(128 + len(name)*2 + len(ct.Phone) + len(ct.Fax) + len(ct.Email))
+	writeVCardLine(&b, "BEGIN:VCARD")
+	writeVCardLine(&b, "VERSION:3.0")
+	b.WriteString("\r\nN:;")
+	b.WriteString(name)
+	b.WriteString(";;;\r\nFN:")
+	b.WriteString(name)
+	writeVCardValue(&b, "TEL;TYPE=CELL:", ct.Phone)
+	writeVCardValue(&b, "TEL;TYPE=FAX:", ct.Fax)
+	writeVCardValue(&b, "EMAIL;TYPE=INTERNET:", ct.Email)
+	writeVCardLine(&b, "END:VCARD")
+	b.WriteString("\r\n")
+	return b.String(), nil
+}
+
+func contactIntentScript(channelID int64, vcard string) string {
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(vcard)))
+	base64.StdEncoding.Encode(encoded, []byte(vcard))
+	target := fileProviderURL + contactFileName + "?name=" + contactFileName + "&mimeType=" + contactMimeType
+	var b strings.Builder
+	b.Grow(len(encoded) + 512)
+	b.WriteString("rm -f /sdcard/Download/mio-contact*.vcf\n")
+	b.WriteString("echo '")
+	b.Write(encoded)
+	b.WriteString("' | base64 -d > /sdcard/Download/")
+	b.WriteString(contactFileName)
+	b.WriteString("\n")
+	b.WriteString("[ -s /sdcard/Download/")
+	b.WriteString(contactFileName)
+	b.WriteString(" ] || echo '")
+	b.WriteString("Error: failed to write the contact vCard to /sdcard/Download/")
+	b.WriteString(contactFileName)
+	b.WriteString("'\n")
+	b.WriteString("pm path io.zugu.fileprovider >/dev/null 2>&1 || echo '")
+	b.WriteString("Error: io.zugu.fileprovider is not installed on this device, so the contact vCard cannot be shared")
+	b.WriteString("'\n")
+	b.WriteString(adbSendIntent(channelID, []string{
+		"am start -n com.kakao.talk/.activity.RecentExcludeIntentFilterActivity",
+		"-a android.intent.action.SEND -t " + contactMimeType,
+		"--eu android.intent.extra.STREAM " + shellQuote(target),
+	}))
+	b.WriteString("sleep 8\nrm -f /sdcard/Download/")
+	b.WriteString(contactFileName)
+	b.WriteByte('\n')
+	return b.String()
+}
+
+func sendContact(ctx context.Context, channelID int64, ct Contact) error {
+	return sendShare(ctx, channelID, ct.vCard, contactIntentScript)
+}
+
+func (c *ChatContext) ReplyContact(ct Contact) error {
+	if c == nil {
+		return ErrNilChat
+	}
+	return sendContact(c.Context(), c.ChannelID(), ct)
+}
+
+func (c *ChatContext) ReplyContactTo[T Target](target T, ct Contact) error {
+	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
+		return sendContact(ctx, channelID, ct)
+	})
+}
+
+func (b *Bot) ReplyContact[T Target](ctx context.Context, target T, ct Contact) error {
+	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
+		return sendContact(ctx, channelID, ct)
+	})
+}

@@ -1,13 +1,20 @@
 package arisa
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
-const channelCallTimeout = 15 * time.Second
+const (
+	channelCallTimeout = 15 * time.Second
+	enterRoomAction    = "com.kakao.talk.intent.action.ENTER_CHAT_ROOM"
+	enterRoomActivity  = "com.kakao.talk/.activity.SplashActivity"
+)
 
 func (c *Client) channelCallTimeout() time.Duration {
 	if c != nil && c.cfg.callTimeoutSet {
@@ -117,9 +124,43 @@ func (ch *Channel) MarkAsRead(ctx context.Context) error {
 }
 
 func (ch *Channel) Enter(ctx context.Context) error {
-	return ch.call(orBackground(ctx), func(ctx context.Context, c *Client) error {
+	if ch == nil {
+		return ErrNilChannel
+	}
+	ctx = orBackground(ctx)
+	if ch.enterRoom(ctx) == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return ch.call(ctx, func(ctx context.Context, c *Client) error {
 		return c.EnterChannel(ctx, ch.ID)
 	})
+}
+
+func (ch *Channel) enterRoom(ctx context.Context) error {
+	path, serial, err := adbTarget(ctx)
+	if err != nil {
+		return err
+	}
+	release, err := lockAdb(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	output, err := adbCommand(ctx, path, serial, "shell", "am", "start",
+		"-a", enterRoomAction,
+		"-n", enterRoomActivity,
+		"--el", "chatRoomId", strconv.FormatInt(ch.ID, 10),
+	)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(output, []byte("Error")) {
+		return fmt.Errorf("arisa: enter %d: %s", ch.ID, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func (ch *Channel) GetInfo(ctx context.Context) (*Channel, error) {
@@ -134,18 +175,14 @@ func (ch *Channel) GetInfo(ctx context.Context) (*Channel, error) {
 	return info, nil
 }
 
-func (ch *Channel) GetMembers(ctx context.Context) (*ChannelMembers, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*ChannelMembers, error) {
-		return c.GetChannelMembers(ctx, ch.ID)
-	})
-}
-
 func (ch *Channel) GetMemberIDs(ctx context.Context) ([]int64, error) {
-	m, err := ch.GetMembers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return m.ActiveMemberIDs, nil
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]int64, error) {
+		rows, err := c.RawQuery(ctx, chatRoomMemberQuery, ch.ID)
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return parseJSONInt64Array(rows[0]["active_member_ids"]), nil
+	})
 }
 
 func (ch *Channel) GetUser(ctx context.Context, userID int64) (*User, error) {
@@ -194,7 +231,7 @@ func (ch *Channel) GetChatLog(ctx context.Context, sinceID int64, opts ...CallOp
 	})
 }
 
-func (ch *Channel) GetThreadChats(ctx context.Context, threadID int64, opts ...CallOption) ([]*ChatContext, error) {
+func (ch *Channel) GetThreadChats(ctx context.Context, threadID int64) ([]*ChatContext, error) {
 	if threadID == 0 {
 		return nil, nil
 	}

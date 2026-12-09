@@ -75,6 +75,9 @@ type Client struct {
 
 	kakaoMu sync.Mutex
 	kakao   map[string]*KakaoLink
+
+	linkIDs      linkIDCache[int64]
+	profileLinks linkIDCache[[2]int64]
 }
 
 func defaultDialOptions() []grpc.DialOption {
@@ -360,7 +363,9 @@ func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, err
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get channel %d: %w", channelID, err)
 	}
-	return channelFromProto(res), nil
+	ch := channelFromProto(res)
+	c.fillLinkID(ctx, ch)
+	return ch, nil
 }
 
 func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*MessageEvent, error) {
@@ -428,20 +433,6 @@ func isTransportError(err error) bool {
 	default:
 		return false
 	}
-}
-
-func (c *Client) GetChannelMembers(ctx context.Context, channelID int64) (*ChannelMembers, error) {
-	if !c.ready() {
-		return nil, ErrNoClient
-	}
-
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
-	defer cancel()
-	res, err := c.rpc.GetChannelMembers(ctx, &arisav1.GetChannelMembersRequest{ChannelId: channelID})
-	if err != nil {
-		return nil, fmt.Errorf("arisa: get channel members %d: %w", channelID, err)
-	}
-	return &ChannelMembers{ChannelID: res.GetChannelId(), ActiveMemberIDs: res.GetActiveMemberIds()}, nil
 }
 
 func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map[string]any, error) {
