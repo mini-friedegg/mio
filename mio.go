@@ -21,7 +21,6 @@ type (
 	MediaMode     = arisa.MediaMode
 	MediaOption   = arisa.MediaOption
 	Attachment    = arisa.Attachment
-	MarkdownText  = arisa.MarkdownText
 	User          = arisa.User
 	Channel       = arisa.Channel
 	MessageEvent  = arisa.MessageEvent
@@ -56,6 +55,4 @@ var (
 	PrepareMediaBytes  = arisa.PrepareMediaBytes
 	WithMediaName      = arisa.WithMediaName
 	WithMediaMIME      = arisa.WithMediaMIME
-	ParseMarkdown      = arisa.ParseMarkdown
-	FormatMarkdown     = arisa.FormatMarkdown
 )

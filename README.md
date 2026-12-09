@@ -62,10 +62,11 @@ func main() {
 - `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
   - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
 - `ReplyMarkdown(방 이름·ID, 마크다운)` — 서식이 적용된 말풍선을 `adb`로 전송 (`Reply`와 같은 인자)
+- `ReplyRawMarkdown(방 이름·ID, 마크다운)` — 마크다운 기호를 벗긴 평문을 `Reply`로 전송
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
-- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
+- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyRawMarkdown(msg, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
 - **조회**: `GetSource()`, `GetPrevChat(count...)`, `GetNextChat(count...)`, `GetThreadChats(threadID...)`, `GetReadMembers(msgID...)`, `GetUnreadMembers(msgID...)`
 - **프로필**: `GetProfileImageURL()` — 보낸 사람(답장이면 답장 대상)의 프로필 이미지 URL
 - **타입 판별**: `IsNormal()`, `IsPhoto()`, `IsVideo()`, `IsAudio()`, `IsFile()`, `IsReply()`, `IsMultiPhoto()`, `IsEmoticon()`
@@ -81,13 +82,9 @@ func main() {
 - **전송·제어**: `Send(msg, threadID...)`, `SendMedia(urlOrPathOrBytes, mode...)`, `SendImage(urlOrPath, opts...)`, `MarkAsRead()`, `Enter()`
 - **조회**: `GetInfo()`, `GetMembers()`, `GetMemberIDs()`, `GetUser(id)`, `GetBot()`, `GetAot()`, `GetMessage(id)`, `GetRecentChats(count...)`, `GetChatLog(sinceID, limit...)`, `GetReadMembers(msgID)`, `GetUnreadMembers(msgID)`, `GetThreadChats(threadID)`
 
-### `Markdown` (`mio.ParseMarkdown`)
-
-카톡 말풍선의 굵게·기울임·취소선 서식은 `attachment.richText`로 전달됩니다. 본문에 쓴 `**굵게**`는 그대로 보이기 때문에, 보낼 본문과 `richText` attachment를 여기서 만들어 함께 넘깁니다.
-
 ### `ReplyMarkdown`
 
-마크다운을 `ParseMarkdown`으로 변환해 `adb` 공유 인텐트로 보냅니다. `arisa` 응답 경로는 문자열만 실을 수 있어 서식이 붙지 않기 때문에, 서식이 필요한 메시지는 이 경로를 씁니다. 인자는 `Reply`와 같습니다.
+마크다운을 파싱해 서식이 적용된 말풍선을 `adb` 공유 인텐트로 보냅니다. `arisa` 응답 경로는 문자열만 실을 수 있어 서식이 붙지 않기 때문에, 서식이 필요한 메시지는 이 경로를 씁니다. 인자는 `Reply`와 같습니다.
 
 ```go
 chat.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
@@ -103,24 +100,20 @@ bot.ReplyMarkdown("테스트 1012", "## 브리핑\n- 급식")
 - 서식을 쓰지 않은 평문도 같은 경로로 갑니다
 - 스레드(`ThreadID`)는 adb 인텐트로 지정할 수 없어 방에 그대로 보냅니다
 
-```go
-parsed := mio.ParseMarkdown("**ㅎㅇ** *반가워* ~~아쉽~~")
+### `ReplyRawMarkdown`
 
-fmt.Println(parsed.Text)
-fmt.Println(parsed.Attachment)
-```
+마크다운을 파싱해 서식 기호만 벗긴 순수 텍스트를 일반 `Reply`(gRPC)로 보냅니다. 서식은 붙지 않지만 `threadID`를 포함한 `Reply`의 인자 조합을 그대로 받습니다.
 
 ```go
-text, attachment := mio.FormatMarkdown("## 오늘 브리핑\n**급식**: 김치찌개\n- 준비물")
-
-fmt.Println(text)
-fmt.Println(attachment)
+chat.ReplyRawMarkdown("**굵게** *기울임*")
+chat.ReplyRawMarkdown("**굵게**", 42)
+chat.ReplyRawMarkdown("테스트 1012", "## 브리핑\n- 급식")
+bot.ReplyRawMarkdown("테스트 1012", "## 브리핑\n- 급식")
 ```
 
-- `ParseMarkdown(마크다운)` — `MarkdownText{Text, Attachment}`로 변환합니다. `Attachment`는 `mio.Attachment`입니다
-- `FormatMarkdown(마크다운)` — 같은 변환을 `(본문, attachment)` 두 값으로 돌려줍니다
+- 파서(`parseMarkdown`·`formatMarkdown`)는 패키지 밖으로 공개되지 않습니다. 마크다운을 보내는 방법은 `ReplyMarkdown`과 `ReplyRawMarkdown` 두 가지입니다
 - 지원: `**굵게**`·`__굵게__`, `*기울임*`·`_기울임_`, `~~취소선~~`, `` `코드` ``(글자만), `# 제목`(줄 전체 굵게), `- 목록`(•), `> 인용`, `---`(구분선)
-- 범위 단위는 UTF-16 코드유닛입니다 (이모지 포함)
+- 서식 범위 단위는 UTF-16 코드유닛입니다 (이모지 포함)
 
 ## 라이선스
 

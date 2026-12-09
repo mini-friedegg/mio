@@ -14,17 +14,17 @@ import (
 	"unicode/utf8"
 )
 
-type MarkdownText struct {
-	Text       string
-	Attachment Attachment
+type markdownText struct {
+	text       string
+	attachment Attachment
 }
 
-func ParseMarkdown(markdown string) MarkdownText {
-	text, attachment := FormatMarkdown(markdown)
-	return MarkdownText{Text: text, Attachment: attachment}
+func parseMarkdown(markdown string) markdownText {
+	text, attachment := formatMarkdown(markdown)
+	return markdownText{text: text, attachment: attachment}
 }
 
-func FormatMarkdown(markdown string) (string, Attachment) {
+func formatMarkdown(markdown string) (string, Attachment) {
 	normalized := strings.ReplaceAll(markdown, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	writer := &markdownWriter{}
@@ -210,6 +210,58 @@ func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
 	return replyMarkdown(c.client, c.bot, channelID, first, rest...)
 }
 
+func (b *Bot) ReplyRawMarkdown(target any, message any) error {
+	if b == nil {
+		return errNoClient
+	}
+	text, err := rawMarkdownText(message)
+	if err != nil {
+		return err
+	}
+	return b.Reply(target, text)
+}
+
+func (c *ChatContext) ReplyRawMarkdown(first any, rest ...any) error {
+	if c == nil {
+		return errNilChannel
+	}
+	message, args, err := rawMarkdownArgs(first, rest)
+	if err != nil {
+		return err
+	}
+	return c.Reply(message, args...)
+}
+
+func rawMarkdownText(message any) (string, error) {
+	text, err := replyMessageText(message)
+	if err != nil {
+		return "", err
+	}
+	return parseMarkdown(text).text, nil
+}
+
+func rawMarkdownArgs(first any, rest []any) (any, []any, error) {
+	switch len(rest) {
+	case 0:
+		text, err := rawMarkdownText(first)
+		return text, nil, err
+	case 1:
+		if _, ok := first.(string); ok {
+			if _, ok := replyInt64(rest[0]); ok {
+				text, err := rawMarkdownText(first)
+				return text, rest, err
+			}
+		}
+		text, err := rawMarkdownText(rest[0])
+		return first, []any{text}, err
+	case 2:
+		text, err := rawMarkdownText(rest[0])
+		return first, []any{text, rest[1]}, err
+	default:
+		return first, rest, nil
+	}
+}
+
 func replyMarkdown(c *Client, b *Bot, channelID int64, first any, rest ...any) error {
 	if c == nil {
 		return errNoClient
@@ -270,13 +322,13 @@ func sendMarkdown(channelID int64, markdown string) error {
 	if channelID <= 0 {
 		return errInvalidChannelID
 	}
-	parsed := ParseMarkdown(markdown)
-	if strings.TrimSpace(parsed.Text) == "" {
+	parsed := parseMarkdown(markdown)
+	if strings.TrimSpace(parsed.text) == "" {
 		return errors.New("arisa: markdown message is empty")
 	}
 	attachment := ""
-	if len(parsed.Attachment) > 0 {
-		raw, err := json.Marshal(parsed.Attachment)
+	if len(parsed.attachment) > 0 {
+		raw, err := json.Marshal(parsed.attachment)
 		if err != nil {
 			return fmt.Errorf("arisa: encode attachment: %w", err)
 		}
@@ -286,7 +338,7 @@ func sendMarkdown(channelID int64, markdown string) error {
 	if err != nil {
 		return err
 	}
-	return runAdbIntent(path, serial, channelID, parsed.Text, attachment)
+	return runAdbIntent(path, serial, channelID, parsed.text, attachment)
 }
 
 func adbTarget() (string, string, error) {
