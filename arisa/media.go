@@ -66,16 +66,27 @@ func prepareMedia(ctx context.Context, source string, opts ...MediaOption) (Medi
 			}
 		}
 	} else {
-		info, err := os.Stat(source)
+		f, err := os.Open(source)
 		if err != nil {
 			return MediaFile{}, fmt.Errorf("read media file: %w", err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return MediaFile{}, fmt.Errorf("read media file: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return MediaFile{}, fmt.Errorf("read media file: %s is not a regular file", source)
 		}
 		if info.Size() > maxMediaBytes {
 			return MediaFile{}, fmt.Errorf("read media file: %s is larger than %d bytes", source, maxMediaBytes)
 		}
-		data, err := os.ReadFile(source)
+		data, err := io.ReadAll(io.LimitReader(f, maxMediaBytes+1))
 		if err != nil {
 			return MediaFile{}, fmt.Errorf("read media file: %w", err)
+		}
+		if len(data) > maxMediaBytes {
+			return MediaFile{}, fmt.Errorf("read media file: %s is larger than %d bytes", source, maxMediaBytes)
 		}
 		mf.Data = data
 		mf.Name = filepath.Base(source)
