@@ -92,6 +92,15 @@ c.ReplyRawMarkdown("내 채팅방", "굵게 기울임", rich)
 
 두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다.
 
+마지막 인자로 스레드 ID를 넘기면 그 메시지의 스레드로 보냅니다. 카톡 공유 인텐트는 스레드 지정을 받지 않아 스레드 전송만 gRPC 알림 답장 경로를 쓰고, 그 경로에는 서식을 실을 수 없습니다. 그래서 스레드로 보낼 때는 본문만 텍스트로 갑니다.
+
+```go
+c.ReplyMarkdown("**굵게**", 3991352731698055169)
+
+rich := mio.RichText{Bold: [][2]int{{0, 2}}}
+c.ReplyRawMarkdown("내 채팅방", "굵게", rich, 3991352731698055169)
+```
+
 ### 피드
 
 `OnDelete`, `OnJoin`, `OnInvite`, `OnLeave`, `OnKick`, `OnRevised`
