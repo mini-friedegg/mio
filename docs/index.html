@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mio — Arisa2 기반 카카오톡 봇 Go 프레임워크</title>
-<meta name="description" content="Arisa2에 붙어 카카오톡 메시지와 피드 이벤트를 Go로 처리하는 봇 프레임워크. mio.Create 하나로 연결하고 bot.On으로 기능을 붙입니다.">
+<title>mio — arisa2용 Go 카카오톡 봇 프레임워크</title>
+<meta name="description" content="arisa2에 붙어 카카오톡 메시지와 피드 이벤트를 처리하는 Go 라이브러리.">
 <meta name="theme-color" content="#f4f7fd">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Mio — Arisa2 기반 카카오톡 봇 Go 프레임워크">
-<meta property="og:description" content="mio.Create 하나로 연결하고 bot.On으로 기능을 붙이는 Go 카카오톡 봇 프레임워크.">
+<meta property="og:title" content="mio — arisa2용 Go 카카오톡 봇 프레임워크">
+<meta property="og:description" content="arisa2에 붙어 카카오톡 메시지와 피드 이벤트를 처리하는 Go 라이브러리.">
 <meta property="og:url" content="https://mini-friedegg.github.io/mio/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233578e5'/%3E%3Ctext x='32' y='45' font-family='system-ui' font-size='38' font-weight='800' fill='white' text-anchor='middle'%3Em%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css?v=2.2.0">
@@ -23,7 +23,7 @@
 
     <a class="brand" href="#overview">
       <span class="brand-mark">m</span>
-      <span class="brand-name">Mio</span>
+      <span class="brand-name">mio</span>
     </a>
 
     <nav class="topnav" aria-label="문서 바로가기">
@@ -82,9 +82,9 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.16 · Apache-2.0</span>
-    <h1>카카오톡 봇을<br><span class="hl">Go</span>로 짭니다</h1>
-    <p class="hero-lead">Arisa2에 붙어 메시지와 방 이벤트를 받고 답장합니다. <code>mio.Create</code>로 한 번 연결한 뒤 <code>bot.On</code>으로 기능을 붙입니다.</p>
+    <span class="hero-chip">v0.1.16</span>
+    <h1>mio</h1>
+    <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
       <a class="btn btn-primary" href="#quickstart">빠른 시작
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -135,25 +135,19 @@
     <article class="doc" id="doc">
       <p class="search-status" id="searchStatus" role="status" aria-live="polite"></p>
 
-      <section class="doc-sec" data-search data-keywords="소개 개요 arisa2 gRPC 3005 기능">
+      <section class="doc-sec" data-search data-keywords="소개 개요 arisa2 gRPC 3005">
         <h2 id="overview">개요</h2>
-        <p>Mio는 <strong>Arisa2</strong>의 gRPC 서버(기본 <code>127.0.0.1:3005</code>)에 붙어 카카오톡 메시지와 방 이벤트를 Go로 처리하는 봇 프레임워크입니다. 이벤트는 <code>ChatContext</code>·<code>FeedEvent</code>로 핸들러에 오고, 답장·전송·조회는 gRPC 호출로 나갑니다.</p>
-        <ul>
-          <li><strong>수신</strong> — 채팅과 피드. 병렬 처리, 끊기면 자동 재연결.</li>
-          <li><strong>전송</strong> — 텍스트, 스레드 답장, 방 지정 전송, 이미지·파일, 마크다운 말풍선.</li>
-          <li><strong>조회</strong> — 방·멤버·이전/다음 메시지·스레드·읽음.</li>
-          <li><strong>저수준</strong> — <code>Client.RawQuery</code>로 카톡 DB 직접 질의, <code>Decrypt</code>로 복호화.</li>
-        </ul>
-        <p>이 문서는 <strong>v0.1.16</strong> 소스를 기준으로 합니다.</p>
+        <p>arisa2의 gRPC 서버(기본 <code>127.0.0.1:3005</code>)에 붙어 카카오톡 메시지와 피드 이벤트를 Go로 처리합니다. 이벤트는 <code>ChatContext</code>·<code>FeedEvent</code>로 핸들러에 오고, 답장·전송·조회는 gRPC 호출로 나갑니다.</p>
+        <p>프레임워크에 없는 조회가 필요하면 <code>Client.RawQuery</code>로 카톡 DB를 직접 질의합니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.26 adb">
         <h2 id="install">설치</h2>
         <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.16</code></pre>
-        <p>Go 1.26 이상이 필요하고, Arisa2가 실행 중이어야 합니다. adb는 <code>ReplyMarkdown</code>을 쓸 때만 필요합니다.</p>
+        <p>Go 1.26 이상, 실행 중인 arisa2가 필요합니다. adb는 <code>ReplyMarkdown</code>을 쓸 때만 필요합니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="빠른 시작 예제 hello world 시작">
+      <section class="doc-sec" data-search data-keywords="빠른 시작 예제 시작">
         <h2 id="quickstart">빠른 시작</h2>
         <pre><code data-lang="go">package main
 
@@ -186,15 +180,7 @@ func main() {
         log.Fatal(err)
     }
 }</code></pre>
-        <div class="callout tip">
-          <p class="callout-title">핵심</p>
-          <p>봇은 <strong>한 번만</strong> 만들고 <code>bot.On</code>·<code>bot.Command</code>로 기능을 붙입니다. 기능마다 <code>mio.Create</code>를 다시 부르지 않습니다.</p>
-        </div>
-        <ul>
-          <li><code>mio.Create</code> — 연결을 확인하고, 실패하면 에러를 돌려줍니다.</li>
-          <li><code>bot.On("chat", …)</code> — 핸들러는 <code>func(*ChatContext)</code> 또는 <code>func(*ChatContext, *Channel)</code>.</li>
-          <li><code>bot.Start(ctx)</code> — 이벤트 구독, 블로킹. <code>ctx</code>가 취소되면 <code>nil</code>로 끝납니다.</li>
-        </ul>
+        <p>핸들러는 <code>func(*mio.ChatContext)</code> 또는 <code>func(*mio.ChatContext, *mio.Channel)</code>입니다. <code>bot.Start(ctx)</code>는 <code>ctx</code>가 취소될 때까지 블록합니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithLogger Command 방 찾기 보내기">
@@ -205,7 +191,7 @@ if err != nil {
     log.Fatal(err)
 }
 defer bot.Close()</code></pre>
-        <p>주소를 비우면 <code>127.0.0.1:3005</code>를 씁니다. 옵션은 필요할 때만 넘깁니다.</p>
+        <p>주소를 비우면 <code>127.0.0.1:3005</code>를 씁니다.</p>
 
         <table>
           <thead><tr><th>옵션</th><th>기본값</th><th>설명</th></tr></thead>
@@ -226,7 +212,7 @@ bot.On("feed", func(ev *mio.FeedEvent) error { ... })  // 모든 피드
 bot.Command("핑", func(c *mio.ChatContext) error {
     return c.Reply("퐁")
 }, mio.WithAliases("ping"))</code></pre>
-        <p>모르는 이벤트 이름이나 맞지 않는 핸들러 타입은 <strong>panic</strong>이므로 시작할 때 한 번만 등록합니다. 명령어 옵션은 <code>WithAliases</code>(다른 트리거), <code>WithDescription</code>(설명), <code>WithRooms</code>(채널 ID 제한), <code>WithCooldown</code>(재실행 제한)입니다.</p>
+        <p>핸들러 타입이 맞지 않거나 모르는 이벤트 이름이면 panic이 납니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
 
         <h3 id="bot-channels">방 찾기·보내기</h3>
         <pre><code data-lang="go">ch := bot.GetChannel("테스트 1012") // 이름 또는 ID
@@ -237,10 +223,10 @@ ch.Send("안녕하세요")
 
 bot.Reply("테스트 1012", "안녕하세요") // 핸들러 밖에서도
 bot.ReplyToID(123456789, "안녕하세요")</code></pre>
-        <p>이름은 <strong>정확히 일치</strong>해야 합니다. 같은 이름 전부는 <code>GetChannels</code>, 봇이 있는 모든 방은 <code>GetAllChannels</code>입니다.</p>
+        <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels</code>입니다.</p>
 
         <h3 id="bot-lifecycle">시작과 종료</h3>
-        <p><code>Start(ctx)</code>는 끊기면 다시 붙고, <code>Close()</code>는 연결을 닫습니다. 그 밖에 <code>Client()</code>, <code>GetAot()</code>(<code>DeviceUUID</code>·<code>AccessToken</code>), <code>Commands()</code>, <code>KakaoLink(appKey, origin)</code>가 있습니다.</p>
+        <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. 그 밖에 <code>Client()</code>, <code>GetAot()</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="ChatContext 채팅 Reply ReplyTo ReplyMedia ReplyImage GetSource GetPrevChat GetNextChat GetThreadChats IsNormal IsPhoto IsReply MarkAsRead">
@@ -288,12 +274,12 @@ ch.MarkAsRead()
 
 recent, _ := ch.GetRecentChats(10)
 backlog, _ := ch.GetChatLog(0, 50) // sinceID 이후 50개</code></pre>
-        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>로 얻습니다.</p>
+        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="마크다운 markdown richText ReplyMarkdown ReplyRawMarkdown adb 굵게 기울임 취소선">
         <h2 id="markdown">마크다운</h2>
-        <p>카톡의 굵게·기울임·취소선은 본문 글자가 아니라 <code>attachment.richText</code>에 글자 범위로 담깁니다. Mio가 마크다운을 받아 이 첨부를 대신 만듭니다.</p>
+        <p>카톡의 굵게·기울임·취소선은 본문 글자가 아니라 <code>attachment.richText</code>에 글자 범위로 담깁니다. <code>ReplyMarkdown</code>이 마크다운을 이 첨부로 바꿔 보냅니다.</p>
         <table>
           <thead><tr><th>메서드</th><th>설명</th></tr></thead>
           <tbody>
@@ -304,7 +290,7 @@ backlog, _ := ch.GetChatLog(0, 50) // sinceID 이후 50개</code></pre>
         <pre><code data-lang="go">c.ReplyMarkdown("**굵게** *기울임* ~~취소선~~")
 c.ReplyRawMarkdown("**굵게** *기울임*") // 보내지는 본문: 굵게 기울임</code></pre>
         <p>지원 문법: <code>**굵게**</code>/<code>__굵게__</code>, <code>*기울임*</code>/<code>_기울임_</code>, <code>~~취소선~~</code>, <code># 제목</code>, <code>- 목록</code>(• 로), <code>&gt; 인용</code>, <code>---</code> 구분선. 중첩도 됩니다. 백틱은 서식 표식이 아니라 글자 그대로 남습니다.</p>
-        <p><code>ReplyMarkdown</code>은 adb로 카톡 앱에 공유 인텐트를 넘깁니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다. adb 인텐트에 스레드 정보가 없어 스레드는 지정할 수 없습니다.</p>
+        <p><code>ReplyMarkdown</code>은 adb로 카톡 앱에 공유 인텐트를 넘깁니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다. 인텐트에 스레드 정보가 없어 스레드는 지정할 수 없습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="피드 feed FeedEvent OnFeed OnDelete OnInvite OnLeave IsKicked OnKick OnJoin OnRevised 삭제 수정 입장 퇴장 강퇴 초대">
@@ -321,7 +307,7 @@ bot.OnLeave(func(l *arisa.LeaveContext) error {
     }
     return nil
 })</code></pre>
-        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정)가 있습니다. 팀채팅 강퇴는 <code>OnLeave</code>에서 <code>IsKicked()</code>로 구분합니다. 피드 컨텍스트 타입은 <code>arisa</code> 패키지에서 import 합니다.</p>
+        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정)가 있습니다. 팀채팅 강퇴는 <code>OnLeave</code>의 <code>IsKicked()</code>로 구분하고, 피드 컨텍스트 타입은 <code>arisa</code> 패키지에 있습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="KakaoLink 카카오링크 Init Send SendKakaoLink 템플릿 appKey origin">
@@ -344,7 +330,7 @@ err := kl.Send("테스트 1012", 12345, map[string]any{
 c.ReplyMedia("https://example.com/x.jpg") // URL
 c.ReplyMedia([]string{"a.png", "b.png"})  // 여러 개
 c.ReplyImageBytes("chart.png", png)</code></pre>
-        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>입니다. 1 MiB를 넘으면 자동으로 청크 업로드합니다.</p>
+        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>입니다. 1 MiB를 넘으면 나눠서 올립니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Attachment ToJSON JSON 첨부 escape richText">
@@ -386,7 +372,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
         <table>
           <thead><tr><th>메시지</th><th>원인</th></tr></thead>
           <tbody>
-            <tr><td><code>connection refused</code></td><td>Arisa2가 그 주소에 없음</td></tr>
+            <tr><td><code>connection refused</code></td><td>arisa2가 그 주소에 없음</td></tr>
             <tr><td><code>channel not found</code></td><td>방 이름이 정확히 일치하지 않음</td></tr>
             <tr><td><code>unknown event</code> · <code>unsupported handler type</code></td><td><code>On</code> 인자 확인 (panic)</td></tr>
             <tr><td><code>ReplyMarkdown … adb …</code></td><td>adb 미설치·기기 미연결·미승인</td></tr>
@@ -397,7 +383,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>Mio v0.1.16 · Apache-2.0</span>
+        <span>mio v0.1.16 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>
