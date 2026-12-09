@@ -61,12 +61,12 @@ func main() {
 - `GetChannels(검색어·ID)` — 조건에 맞는 방 목록
 - `GetAllChannels()` — 봇이 들어가 있는 모든 방 목록 (`[]*Channel, error`), 최근 활동 순
   - 돌려주는 방에는 `ID`·`Name`·`Type` 외에 `LastUpdatedAt`·`UnreadCount`·`ActiveMembersCount`·`ActiveMemberIDs`·`LinkID`·`Meta`·`V`도 채워집니다.
-- `ReplyMarkdown(방 이름·ID, 마크다운)` — 서식이 적용된 말풍선을 `adb`로 전송 (`Reply`와 같은 인자)
-- `ReplyRawMarkdown(방 이름·ID, 마크다운)` — 마크다운 기호를 벗긴 평문을 `Reply`로 전송
+- `ReplyMarkdown(방 이름·ID, 마크다운)` — 서식이 적용된 말풍선을 `adb`로 전송 (`Reply`와 같은 인자), 실패하면 `error`만 돌려줍니다
+- `ReplyRawMarkdown(방 이름·ID, 본문, richText)` — `mio.RichText`나 `mio.Attachment`를 파서 없이 그대로 실어 전송
 
 ### `ChatContext` (`chat`)
 - **메시지**: `ID`, `ThreadID`, `IsThread`, `Message`, `Type`, `Attachment`, `User` (`ID`, `Name`, `Type`, `ProfileType`, `LinkID`)
-- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyRawMarkdown(msg, threadID...)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
+- **응답**: `Reply(msg, threadID...)`, `ReplyMarkdown(msg, threadID...)`, `ReplyRawMarkdown(본문, richText)`, `ReplyRawMarkdown(target, 본문, richText)`, `ReplyMedia(urlOrPathOrBytes, mode...)`, `ReplyImage(urlOrPath, opts...)`
 - **조회**: `GetSource()`, `GetPrevChat(count...)`, `GetNextChat(count...)`, `GetThreadChats(threadID...)`, `GetReadMembers(msgID...)`, `GetUnreadMembers(msgID...)`
 - **프로필**: `GetProfileImageURL()` — 보낸 사람(답장이면 답장 대상)의 프로필 이미지 URL
 - **타입 판별**: `IsNormal()`, `IsPhoto()`, `IsVideo()`, `IsAudio()`, `IsFile()`, `IsReply()`, `IsMultiPhoto()`, `IsEmoticon()`
@@ -102,16 +102,23 @@ bot.ReplyMarkdown("테스트 1012", "## 브리핑\n- 급식")
 
 ### `ReplyRawMarkdown`
 
-마크다운을 파싱해 서식 기호만 벗긴 순수 텍스트를 일반 `Reply`(gRPC)로 보냅니다. 서식은 붙지 않지만 `threadID`를 포함한 `Reply`의 인자 조합을 그대로 받습니다.
+파서를 거치지 않고 본문과 서식 범위를 직접 만들어 `adb` 공유 인텐트로 보냅니다. 이미 평문으로 가공한 문장이나, 다른 곳에서 만든 서식 범위를 그대로 싣고 싶을 때 씁니다.
 
 ```go
-chat.ReplyRawMarkdown("**굵게** *기울임*")
-chat.ReplyRawMarkdown("**굵게**", 42)
-chat.ReplyRawMarkdown("테스트 1012", "## 브리핑\n- 급식")
-bot.ReplyRawMarkdown("테스트 1012", "## 브리핑\n- 급식")
+rich := mio.RichText{Bold: [][2]int{{0, 2}}, Italic: [][2]int{{3, 3}}}
+chat.ReplyRawMarkdown("굵게 기울임", rich)
+chat.ReplyRawMarkdown("테스트 1012", "본문", rich)
+bot.ReplyRawMarkdown("테스트 1012", "본문", mio.Attachment{"richText": rich})
+chat.ReplyRawMarkdown("서식 없는 본문", nil)
 ```
 
-- 파서(`parseMarkdown`·`formatMarkdown`)는 패키지 밖으로 공개되지 않습니다. 마크다운을 보내는 방법은 `ReplyMarkdown`과 `ReplyRawMarkdown` 두 가지입니다
+- `RichText{Bold, Italic, Strike}` — 범위는 `[시작, 길이]`이고 단위는 UTF-16 코드유닛입니다 (`mio.RichText = arisa.RichText`)
+- `chat.ReplyRawMarkdown(본문, richText)`는 현재 방에, `chat.ReplyRawMarkdown(방 이름·ID, 본문, richText)`는 지정한 방에 보냅니다
+- `richText`에는 `mio.RichText`, `*mio.RichText`, `mio.Attachment`, `map[string]any`, `nil`(서식 없음)을 넘길 수 있습니다. `{"richText": {...}}` JSON으로 직렬화해 인텐트에 싣고, 이미 `richText` 키가 있는 맵은 그대로 인코딩합니다
+- `nil`이나 범위가 빈 `RichText`는 `EXTRA_CHAT_ATTACHMENT` 없이 본문만 보냅니다
+- 본문이 비면 `arisa: markdown message is empty`, 지원하지 않는 타입은 `arisa: unsupported rich text type ...`를 돌려줍니다
+- 실패해도 `Reply`로 대신 보내지 않고 `error`만 돌려줍니다. `ReplyMarkdown`도 같습니다
+- 마크다운 기호를 해석하는 파서(`parseMarkdown`·`formatMarkdown`)는 패키지 밖으로 공개되지 않습니다
 - 지원: `**굵게**`·`__굵게__`, `*기울임*`·`_기울임_`, `***굵게 기울임***`, `~~취소선~~`, `` `코드` ``와 ```` ``` ```` 블록(내용은 그대로), `# 제목`(줄 전체 굵게), `- 목록`(•), `> 인용`, `---`(구분선)
 - 공백에 붙은 `*`·`_`(`2 * 3 * 4`, `* 가 *`)와 단어 중간의 `_`(`snake_case`)는 기울임·굵게로 보지 않고 그대로 둡니다
 - `# **A** B`처럼 제목 안에 서식이 있어도 제목 전체가 한 번만 적용되고, 겹치거나 맞붙은 서식 범위는 하나로 합쳐집니다

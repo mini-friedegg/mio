@@ -21,6 +21,7 @@ type (
 	MediaMode     = arisa.MediaMode
 	MediaOption   = arisa.MediaOption
 	Attachment    = arisa.Attachment
+	RichText      = arisa.RichText
 	User          = arisa.User
 	Channel       = arisa.Channel
 	MessageEvent  = arisa.MessageEvent
@@ -43,8 +44,6 @@ var (
 	WithIgnoreMine     = arisa.WithIgnoreMine
 	WithReconnectDelay = arisa.WithReconnectDelay
 	WithHandlerTimeout = arisa.WithHandlerTimeout
-	WithLogger         = arisa.WithLogger
-	WithClientOptions  = arisa.WithClientOptions
 	WithAliases        = arisa.WithAliases
 	WithDescription    = arisa.WithDescription
 	WithRooms          = arisa.WithRooms

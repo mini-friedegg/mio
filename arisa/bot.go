@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,20 +85,6 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 	}
 }
 
-func WithLogger(l *log.Logger) BotOption {
-	return func(b *Bot) error {
-		b.logger = l
-		return nil
-	}
-}
-
-func WithClientOptions(opts ...ClientOption) BotOption {
-	return func(b *Bot) error {
-		b.clientOpts = append(b.clientOpts, opts...)
-		return nil
-	}
-}
-
 type Bot struct {
 	addr string
 
@@ -108,8 +95,7 @@ type Bot struct {
 	seenLimit      int
 	logger         *log.Logger
 
-	clientOpts []ClientOption
-	client     *Client
+	client *Client
 
 	middlewares  []Middleware
 	commands     []*command
@@ -124,10 +110,16 @@ type Bot struct {
 	revisedHandlers []RevisedHandler
 
 	mu        sync.Mutex
-	cooldowns map[string]time.Time
+	cooldowns map[cooldownKey]time.Time
 	seen      map[int64]struct{}
 	seenOrder []int64
 	watermark int64
+}
+
+type cooldownKey struct {
+	channelID int64
+	userID    int64
+	trigger   string
 }
 
 func NewBot(addr string, opts ...BotOption) (*Bot, error) {
@@ -142,7 +134,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		handlerTimeout: 10 * time.Second,
 		seenLimit:      5000,
 		logger:         log.Default(),
-		cooldowns:      make(map[string]time.Time),
+		cooldowns:      make(map[cooldownKey]time.Time),
 		seen:           make(map[int64]struct{}),
 	}
 	for _, opt := range opts {
@@ -151,7 +143,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		}
 	}
 
-	c, err := NewClient(b.addr, b.clientOpts...)
+	c, err := NewClient(b.addr)
 	if err != nil {
 		return nil, err
 	}
@@ -400,9 +392,18 @@ func rowInt64(row map[string]any, key string) int64 {
 }
 
 func rowString(row map[string]any, key string) string {
-	v, ok := row[key]
-	if !ok || v == nil {
+	v := row[key]
+	switch value := v.(type) {
+	case nil:
 		return ""
+	case string:
+		return value
+	case int64:
+		return strconv.FormatInt(value, 10)
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case []byte:
+		return string(value)
 	}
 	s := fmt.Sprint(v)
 	if s == "<nil>" || s == "null" {
@@ -684,7 +685,7 @@ func (b *Bot) matchCommand(c *ChatContext) *command {
 }
 
 func (b *Bot) allowCooldown(c *ChatContext, cmd *command) bool {
-	key := fmt.Sprintf("%d:%d:%s", c.Channel.ID, c.User.ID, cmd.trigger)
+	key := cooldownKey{channelID: c.Channel.ID, userID: c.User.ID, trigger: cmd.trigger}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -733,7 +734,7 @@ func bindChannel(c *Client, b *Bot, ch *Channel) *Channel {
 		if cp.PrivateName != "" {
 			cp.Name = cp.PrivateName
 		} else if cp.ID != 0 {
-			cp.Name = fmt.Sprintf("%d", cp.ID)
+			cp.Name = strconv.FormatInt(cp.ID, 10)
 		}
 	}
 	return &cp

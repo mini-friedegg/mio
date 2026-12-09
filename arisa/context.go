@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -49,13 +50,13 @@ func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) 
 		user = &User{}
 	} else if user.Name == "" {
 		cp := *user
-		cp.Name = fmt.Sprintf("%d", cp.ID)
+		cp.Name = strconv.FormatInt(cp.ID, 10)
 		user = &cp
 	}
 
 	body := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(body, "--->") {
-		body = strings.TrimSpace(strings.TrimPrefix(body, "--->"))
+		body = strings.TrimSpace(body[len("--->"):])
 	}
 	cmd, param, args := splitCommand(body)
 
@@ -107,6 +108,13 @@ func (c *ChatContext) Context() context.Context {
 func (c *ChatContext) Client() *Client { return c.client }
 
 func (c *ChatContext) Bot() *Bot { return c.bot }
+
+func (c *ChatContext) ChannelID() int64 {
+	if c == nil || c.Channel == nil {
+		return 0
+	}
+	return c.Channel.ID
+}
 
 func (c *ChatContext) Reply(first any, rest ...any) error {
 	var channelID int64

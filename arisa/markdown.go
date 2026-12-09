@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,20 +16,38 @@ import (
 	"unicode/utf8"
 )
 
+type RichText struct {
+	Bold   [][2]int `json:"bold,omitempty"`
+	Italic [][2]int `json:"italic,omitempty"`
+	Strike [][2]int `json:"strike,omitempty"`
+}
+
+func (rt RichText) Empty() bool {
+	return len(rt.Bold) == 0 && len(rt.Italic) == 0 && len(rt.Strike) == 0
+}
+
+func (rt RichText) attachment() Attachment {
+	if rt.Empty() {
+		return nil
+	}
+	return Attachment{"richText": rt}
+}
+
 type markdownText struct {
-	text       string
-	attachment Attachment
+	text     string
+	richText RichText
 }
 
 func parseMarkdown(markdown string) markdownText {
-	text, attachment := formatMarkdown(markdown)
-	return markdownText{text: text, attachment: attachment}
+	text, richText := formatMarkdown(markdown)
+	return markdownText{text: text, richText: richText}
 }
 
-func formatMarkdown(markdown string) (string, Attachment) {
+func formatMarkdown(markdown string) (string, RichText) {
 	normalized := strings.ReplaceAll(markdown, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	writer := &markdownWriter{}
+	writer.buf.Grow(len(normalized))
 	bold := rangeSet{}
 	italic := rangeSet{}
 	strike := rangeSet{}
@@ -76,20 +95,7 @@ func formatMarkdown(markdown string) (string, Attachment) {
 		}
 	}
 	text := writer.String()
-	if len(bold) == 0 && len(italic) == 0 && len(strike) == 0 {
-		return text, Attachment{}
-	}
-	rich := map[string]any{}
-	if len(bold) > 0 {
-		rich["bold"] = bold.value()
-	}
-	if len(italic) > 0 {
-		rich["italic"] = italic.value()
-	}
-	if len(strike) > 0 {
-		rich["strike"] = strike.value()
-	}
-	return text, Attachment{"richText": rich}
+	return text, RichText{Bold: bold.value(), Italic: italic.value(), Strike: strike.value()}
 }
 
 type rangeSet [][2]int
@@ -98,24 +104,16 @@ func (r *rangeSet) add(start, length int) {
 	if length <= 0 {
 		return
 	}
+	set := *r
 	end := start + length
-	merged := make([][2]int, 0, len(*r)+1)
-	for _, item := range *r {
-		itemEnd := item[0] + item[1]
-		if itemEnd < start || end < item[0] {
-			merged = append(merged, item)
-			continue
-		}
-		if item[0] < start {
-			start = item[0]
-		}
-		if itemEnd > end {
-			end = itemEnd
-		}
+	first := sort.Search(len(set), func(i int) bool { return set[i][0]+set[i][1] >= start })
+	last := first
+	for last < len(set) && set[last][0] <= end {
+		start = min(start, set[last][0])
+		end = max(end, set[last][0]+set[last][1])
+		last++
 	}
-	merged = append(merged, [2]int{start, end - start})
-	sort.Slice(merged, func(i, j int) bool { return merged[i][0] < merged[j][0] })
-	*r = merged
+	*r = slices.Replace(set, first, last, [2]int{start, end - start})
 }
 
 func (r rangeSet) value() [][2]int {
@@ -140,8 +138,9 @@ func (w *markdownWriter) writeRune(r rune) {
 }
 
 func writeLiteral(w *markdownWriter, text string) {
+	w.buf.WriteString(text)
 	for _, r := range text {
-		w.writeRune(r)
+		w.pos += utf16.RuneLen(r)
 	}
 }
 
@@ -162,6 +161,16 @@ func headingLevel(line string) int {
 func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet) {
 	for i := 0; i < len(line); {
 		rest := line[i:]
+		next := strings.IndexAny(rest, "*_~")
+		if next < 0 {
+			writeLiteral(w, rest)
+			return
+		}
+		if next > 0 {
+			writeLiteral(w, rest[:next])
+			i += next
+			continue
+		}
 		if strings.HasPrefix(rest, "***") || strings.HasPrefix(rest, "___") {
 			if emphasisOpens(line, i) {
 				if body, width, ok := emphasisBody(rest[3:], rest[:3]); ok {
@@ -195,9 +204,9 @@ func parseInline(w *markdownWriter, line string, bold, italic, strike *rangeSet)
 			}
 		}
 		r, size := utf8.DecodeRuneInString(rest)
-		if (r == '*' || r == '_') && !strings.HasPrefix(rest[size:], string(r)) {
+		if (r == '*' || r == '_') && (len(rest) == size || rest[size] != rest[0]) {
 			if emphasisOpens(line, i) {
-				if body, width, ok := emphasisBody(rest[size:], string(r)); ok {
+				if body, width, ok := emphasisBody(rest[size:], rest[:size]); ok {
 					start := w.pos
 					parseInline(w, body, bold, italic, strike)
 					italic.add(start, w.pos-start)
@@ -250,18 +259,11 @@ func isMarkdownSpace(value byte) bool {
 }
 
 func emphasisOpens(line string, index int) bool {
-	if line[index] != '_' {
+	if line[index] != '_' || index == 0 {
 		return true
 	}
-	return !wordRuneBefore(line, index)
-}
-
-func wordRuneBefore(text string, index int) bool {
-	if index <= 0 || index > len(text) {
-		return false
-	}
-	previous, _ := utf8.DecodeLastRuneInString(text[:index])
-	return isWordRune(previous)
+	previous, _ := utf8.DecodeLastRuneInString(line[:index])
+	return !isWordRune(previous)
 }
 
 func wordRuneAfter(text string, index int) bool {
@@ -289,63 +291,103 @@ func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
 	if c == nil {
 		return errNilChannel
 	}
-	var channelID int64
-	if c.Channel != nil {
-		channelID = c.Channel.ID
-	}
-	return replyMarkdown(c.client, c.bot, channelID, first, rest...)
+	return replyMarkdown(c.client, c.bot, c.ChannelID(), first, rest...)
 }
 
-func (b *Bot) ReplyRawMarkdown(target any, message any) error {
-	if b == nil {
+func (b *Bot) ReplyRawMarkdown(target any, text string, richText any) error {
+	if b == nil || b.client == nil {
 		return errNoClient
 	}
-	text, err := rawMarkdownText(message)
-	if err != nil {
+	ch := resolveChannel(b.client, b, target)
+	if err := ch.Err(); err != nil {
 		return err
 	}
-	return b.Reply(target, text)
+	return sendRawMarkdown(ch.ID, text, richText)
 }
 
 func (c *ChatContext) ReplyRawMarkdown(first any, rest ...any) error {
 	if c == nil {
 		return errNilChannel
 	}
-	message, args, err := rawMarkdownArgs(first, rest)
+	switch len(rest) {
+	case 0, 1:
+		text, ok := first.(string)
+		if !ok {
+			return fmt.Errorf("arisa: reply text must be a string, got %T", first)
+		}
+		if len(rest) == 0 {
+			return sendRawMarkdown(c.ChannelID(), text, nil)
+		}
+		return sendRawMarkdown(c.ChannelID(), text, rest[0])
+	case 2:
+		text, ok := rest[0].(string)
+		if !ok {
+			return fmt.Errorf("arisa: reply text must be a string, got %T", rest[0])
+		}
+		ch := resolveChannel(c.client, c.bot, first)
+		if err := ch.Err(); err != nil {
+			return err
+		}
+		return sendRawMarkdown(ch.ID, text, rest[1])
+	default:
+		return fmt.Errorf("arisa: reply accepts at most 3 arguments, got %d", len(rest)+1)
+	}
+}
+
+func sendRawMarkdown(channelID int64, text string, richText any) error {
+	if channelID <= 0 {
+		return errInvalidChannelID
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("arisa: markdown message is empty")
+	}
+	attachment, err := richTextJSON(richText)
 	if err != nil {
 		return err
 	}
-	return c.Reply(message, args...)
-}
-
-func rawMarkdownText(message any) (string, error) {
-	text, err := replyMessageText(message)
+	path, serial, err := adbTarget()
 	if err != nil {
-		return "", err
+		return err
 	}
-	return parseMarkdown(text).text, nil
+	return runAdbIntent(path, serial, channelID, text, attachment)
 }
 
-func rawMarkdownArgs(first any, rest []any) (any, []any, error) {
-	switch len(rest) {
-	case 0:
-		text, err := rawMarkdownText(first)
-		return text, nil, err
-	case 1:
-		if _, ok := first.(string); ok {
-			if _, ok := replyInt64(rest[0]); ok {
-				text, err := rawMarkdownText(first)
-				return text, rest, err
-			}
+func richTextJSON(richText any) (string, error) {
+	var attachment Attachment
+	switch v := richText.(type) {
+	case nil:
+		return "", nil
+	case RichText:
+		attachment = v.attachment()
+	case *RichText:
+		if v == nil {
+			return "", nil
 		}
-		text, err := rawMarkdownText(rest[0])
-		return first, []any{text}, err
-	case 2:
-		text, err := rawMarkdownText(rest[0])
-		return first, []any{text, rest[1]}, err
+		attachment = v.attachment()
+	case Attachment:
+		attachment = v
+	case map[string]any:
+		attachment = v
 	default:
-		return first, rest, nil
+		return "", fmt.Errorf("arisa: unsupported rich text type %T", richText)
 	}
+	return attachmentJSON(attachment)
+}
+
+func attachmentJSON(attachment Attachment) (string, error) {
+	if len(attachment) == 0 {
+		return "", nil
+	}
+	if _, ok := attachment["richText"]; !ok {
+		attachment = Attachment{"richText": attachment}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any(attachment)); err != nil {
+		return "", fmt.Errorf("arisa: encode attachment: %w", err)
+	}
+	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
 func replyMarkdown(c *Client, b *Bot, channelID int64, first any, rest ...any) error {
@@ -405,26 +447,8 @@ func markdownToTarget(c *Client, b *Bot, target any, message any) error {
 }
 
 func sendMarkdown(channelID int64, markdown string) error {
-	if channelID <= 0 {
-		return errInvalidChannelID
-	}
 	parsed := parseMarkdown(markdown)
-	if strings.TrimSpace(parsed.text) == "" {
-		return errors.New("arisa: markdown message is empty")
-	}
-	attachment := ""
-	if len(parsed.attachment) > 0 {
-		raw, err := json.Marshal(parsed.attachment)
-		if err != nil {
-			return fmt.Errorf("arisa: encode attachment: %w", err)
-		}
-		attachment = string(raw)
-	}
-	path, serial, err := adbTarget()
-	if err != nil {
-		return err
-	}
-	return runAdbIntent(path, serial, channelID, parsed.text, attachment)
+	return sendRawMarkdown(channelID, parsed.text, parsed.richText)
 }
 
 func adbTarget() (string, string, error) {
