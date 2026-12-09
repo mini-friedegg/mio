@@ -2,7 +2,6 @@ package arisa
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -282,15 +281,11 @@ func isWordRune(r rune) bool {
 
 const defaultAdbPath = "adb"
 
-func (b *Bot) ReplyMarkdown(target any, message any, extra ...any) error {
+func (b *Bot) ReplyMarkdown(target any, message any) error {
 	if b == nil || b.client == nil {
 		return errNoClient
 	}
-	threadID, err := markdownThreadID(extra)
-	if err != nil {
-		return err
-	}
-	return markdownToTarget(b.client, b, target, message, threadID)
+	return markdownToTarget(b.client, b, target, message)
 }
 
 func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
@@ -300,70 +295,46 @@ func (c *ChatContext) ReplyMarkdown(first any, rest ...any) error {
 	return replyMarkdown(c.client, c.bot, c.ChannelID(), first, rest...)
 }
 
-func (b *Bot) ReplyRawMarkdown(target any, text string, richText any, extra ...any) error {
+func (b *Bot) ReplyRawMarkdown(target any, text string, richText any) error {
 	if b == nil || b.client == nil {
 		return errNoClient
 	}
-	threadID, err := markdownThreadID(extra)
-	if err != nil {
-		return err
-	}
-	return rawMarkdownToTarget(b.client, b, target, text, richText, threadID)
+	return rawMarkdownToTarget(b.client, b, target, text, richText)
 }
 
-func (c *ChatContext) ReplyRawMarkdown(target any, text string, richText any, extra ...any) error {
+func (c *ChatContext) ReplyRawMarkdown(first any, rest ...any) error {
 	if c == nil {
 		return errNilChannel
 	}
-	threadID, err := markdownThreadID(extra)
-	if err != nil {
-		return err
-	}
-	if target == nil {
-		target = c.ChannelID()
-	}
-	return rawMarkdownToTarget(c.client, c.bot, target, text, richText, threadID)
-}
-
-func markdownThreadID(extra []any) (int64, error) {
-	switch len(extra) {
-	case 0:
-		return 0, nil
+	switch len(rest) {
 	case 1:
-		threadID, ok := replyInt64(extra[0])
-		if !ok {
-			return 0, fmt.Errorf("arisa: reply thread id must be an integer, got %T", extra[0])
+		return rawMarkdownToTarget(c.client, c.bot, c.ChannelID(), first, rest[0])
+	case 2:
+		if first == nil {
+			first = c.ChannelID()
 		}
-		return threadID, nil
+		if !isReplyTarget(first) {
+			return fmt.Errorf("arisa: unsupported reply target type %T", first)
+		}
+		return rawMarkdownToTarget(c.client, c.bot, first, rest[0], rest[1])
 	default:
-		return 0, fmt.Errorf("arisa: reply accepts at most 4 arguments, got %d", 3+len(extra))
+		return fmt.Errorf("arisa: ReplyRawMarkdown accepts (text, richText) or (target, text, richText), got %d arguments", len(rest)+1)
 	}
 }
 
-func rawMarkdownToTarget(c *Client, b *Bot, target any, text string, richText any, threadID int64) error {
+func rawMarkdownToTarget(c *Client, b *Bot, target any, text any, richText any) error {
 	if c == nil {
 		return errNoClient
+	}
+	body, err := replyMessageText(text)
+	if err != nil {
+		return err
 	}
 	ch := resolveChannel(c, b, target)
 	if err := ch.Err(); err != nil {
 		return err
 	}
-	if threadID != 0 {
-		return sendThreadMarkdown(c, ch.ID, text, threadID)
-	}
-	return sendRawMarkdown(ch.ID, text, richText)
-}
-
-func sendThreadMarkdown(c *Client, channelID int64, text string, threadID int64) error {
-	if channelID <= 0 {
-		return errInvalidChannelID
-	}
-	if strings.TrimSpace(text) == "" {
-		return errors.New("arisa: markdown message is empty")
-	}
-	ctx, cancel := c.callCtx(context.Background(), c.cfg.callTimeout)
-	defer cancel()
-	return c.Reply(ctx, channelID, text, threadID)
+	return sendRawMarkdown(ch.ID, body, richText)
 }
 
 func sendRawMarkdown(channelID int64, text string, richText any) error {
@@ -422,37 +393,20 @@ func attachmentJSON(attachment Attachment) (string, error) {
 }
 
 func replyMarkdown(c *Client, b *Bot, channelID int64, first any, rest ...any) error {
-	if c == nil {
-		return errNoClient
-	}
 	switch len(rest) {
 	case 0:
-		return markdownToChannel(c, channelID, first, 0)
+		return markdownToChannel(channelID, first)
 	case 1:
-		if _, ok := first.(string); ok {
-			if threadID, ok := replyInt64(rest[0]); ok {
-				return markdownToChannel(c, channelID, first, threadID)
-			}
-		}
 		if !isReplyTarget(first) {
 			return fmt.Errorf("arisa: unsupported reply target type %T", first)
 		}
-		return markdownToTarget(c, b, first, rest[0], 0)
-	case 2:
-		threadID, ok := replyInt64(rest[1])
-		if !ok {
-			return fmt.Errorf("arisa: reply thread id must be an integer, got %T", rest[1])
-		}
-		if !isReplyTarget(first) {
-			return fmt.Errorf("arisa: unsupported reply target type %T", first)
-		}
-		return markdownToTarget(c, b, first, rest[0], threadID)
+		return markdownToTarget(c, b, first, rest[0])
 	default:
-		return fmt.Errorf("arisa: reply accepts at most 3 arguments, got %d", len(rest)+1)
+		return fmt.Errorf("arisa: ReplyMarkdown accepts (message) or (target, message), got %d arguments", len(rest)+1)
 	}
 }
 
-func markdownToChannel(c *Client, channelID int64, message any, threadID int64) error {
+func markdownToChannel(channelID int64, message any) error {
 	if channelID == 0 {
 		return fmt.Errorf("arisa: reply channel id is 0")
 	}
@@ -460,10 +414,10 @@ func markdownToChannel(c *Client, channelID int64, message any, threadID int64) 
 	if err != nil {
 		return err
 	}
-	return sendMarkdown(c, channelID, text, threadID)
+	return sendMarkdown(channelID, text)
 }
 
-func markdownToTarget(c *Client, b *Bot, target any, message any, threadID int64) error {
+func markdownToTarget(c *Client, b *Bot, target any, message any) error {
 	if c == nil {
 		return errNoClient
 	}
@@ -475,14 +429,11 @@ func markdownToTarget(c *Client, b *Bot, target any, message any, threadID int64
 	if err := ch.Err(); err != nil {
 		return err
 	}
-	return sendMarkdown(c, ch.ID, text, threadID)
+	return sendMarkdown(ch.ID, text)
 }
 
-func sendMarkdown(c *Client, channelID int64, markdown string, threadID int64) error {
+func sendMarkdown(channelID int64, markdown string) error {
 	parsed := parseMarkdown(markdown)
-	if threadID != 0 {
-		return sendThreadMarkdown(c, channelID, parsed.text, threadID)
-	}
 	return sendRawMarkdown(channelID, parsed.text, parsed.richText)
 }
 
