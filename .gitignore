@@ -1,7 +1,3 @@
 *.log
 bot
-arisa/channel_test.go
-arisa/reply_test.go
-arisa/feed_test.go
-arisa/markdown_test.go
-arisa/mention_test.go
+*_test.go
