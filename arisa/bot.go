@@ -439,17 +439,19 @@ func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64,
 		return nil, err
 	}
 
+	fields := make([]chatRowFields, len(rooms))
 	var linkIDs, displayIDs []int64
 	linkSeen := make(map[int64]struct{}, len(rooms))
 	displaySeen := make(map[int64]struct{}, len(rooms)*2)
-	for _, row := range rooms {
-		if id := rowInt64(row, "link_id"); id != 0 {
+	for i, row := range rooms {
+		fields[i] = chatRowFieldsOf(row)
+		if id := fields[i].linkID; id != 0 {
 			if _, ok := linkSeen[id]; !ok {
 				linkSeen[id] = struct{}{}
 				linkIDs = append(linkIDs, id)
 			}
 		}
-		for _, id := range displayUserIDs(jsonObject(decodeJSONValue(rowString(row, "v")))) {
+		for _, id := range fields[i].displayIDs {
 			if _, ok := displaySeen[id]; !ok {
 				displaySeen[id] = struct{}{}
 				displayIDs = append(displayIDs, id)
@@ -463,8 +465,8 @@ func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64,
 
 	ids := make([]int64, 0, 1)
 	seen := make(map[int64]struct{}, 1)
-	for _, row := range rooms {
-		ch := c.channelFromRow(row, openNames, nicknames)
+	for i, row := range rooms {
+		ch := c.channelFromFields(fields[i], row, openNames, nicknames)
 		if ch.ID == 0 || (ch.Name != name && ch.ID != wantedID) {
 			continue
 		}

@@ -57,6 +57,12 @@ func formatMarkdown(markdown string) (string, RichText) {
 	bold := rangeSet{}
 	italic := rangeSet{}
 	strike := rangeSet{}
+	if strings.ContainsAny(normalized, "*_~") {
+		capacity := min(max(len(normalized)/48, 4), 16)
+		bold = make(rangeSet, 0, capacity)
+		italic = make(rangeSet, 0, capacity)
+		strike = make(rangeSet, 0, capacity)
+	}
 	started := false
 	fence := false
 	emit := func() {
@@ -136,7 +142,22 @@ func (r *rangeSet) add(start, length int) {
 		end = max(end, set[last][0]+set[last][1])
 		last++
 	}
-	*r = slices.Replace(set, first, last, [2]int{start, end - start})
+	merged := [2]int{start, end - start}
+	if first == last {
+		if len(set) == cap(set) {
+			set = slices.Grow(set, 1)
+		}
+		set = set[:len(set)+1]
+		copy(set[first+1:], set[first:])
+		set[first] = merged
+		*r = set
+		return
+	}
+	set[first] = merged
+	if drop := last - first - 1; drop > 0 {
+		set = slices.Delete(set, first+1, last)
+	}
+	*r = set
 }
 
 func (r rangeSet) value() [][2]int {
@@ -344,7 +365,7 @@ func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
 }
 
 func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich RichText) error {
-	if channelID <= 0 {
+	if channelID == 0 {
 		return ErrInvalidChannelID
 	}
 	if strings.TrimSpace(text) == "" {

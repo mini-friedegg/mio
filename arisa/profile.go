@@ -44,7 +44,7 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 
 func (c *ChatContext) GetProfileImageURL(opts ...CallOption) (string, error) {
 	if c == nil {
-		return "", nil
+		return "", ErrNilChat
 	}
 	cfg := newCallConfig(opts)
 	ctx := cfg.context(c.Context())

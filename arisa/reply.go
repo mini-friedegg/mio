@@ -11,7 +11,7 @@ func replyToChannel(ctx context.Context, c *Client, channelID int64, text string
 	if c == nil {
 		return ErrNoClient
 	}
-	if channelID <= 0 {
+	if channelID == 0 {
 		return ErrInvalidChannelID
 	}
 	if ctx == nil {

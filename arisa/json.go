@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -103,9 +104,50 @@ func (n *FlexInt64) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+type jsonDecoder struct {
+	dec *jsontext.Decoder
+	brd *bytes.Reader
+	srd *strings.Reader
+}
+
+var jsonDecoders = sync.Pool{New: func() any {
+	dec := jsontext.NewDecoder(strings.NewReader(""), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	return &jsonDecoder{dec: dec, brd: &bytes.Reader{}, srd: &strings.Reader{}}
+}}
+
+func (d *jsonDecoder) resetBytes(raw []byte) {
+	d.brd.Reset(raw)
+	d.dec.Reset(d.brd, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+}
+
+func (d *jsonDecoder) resetString(raw string) {
+	d.srd.Reset(raw)
+	d.dec.Reset(d.srd, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+}
+
 func decodeJSON(raw []byte) (any, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	return readJSONValue(dec)
+	d := jsonDecoders.Get().(*jsonDecoder)
+	defer jsonDecoders.Put(d)
+	d.resetBytes(raw)
+	return readJSONDocument(d.dec)
+}
+
+func decodeJSONString(raw string) (any, error) {
+	d := jsonDecoders.Get().(*jsonDecoder)
+	defer jsonDecoders.Put(d)
+	d.resetString(raw)
+	return readJSONDocument(d.dec)
+}
+
+func readJSONDocument(dec *jsontext.Decoder) (any, error) {
+	value, err := readJSONValue(dec)
+	if err != nil {
+		return nil, err
+	}
+	if dec.PeekKind() != 0 {
+		return nil, fmt.Errorf("arisa: unexpected data after JSON value")
+	}
+	return value, nil
 }
 
 func readJSONValue(dec *jsontext.Decoder) (any, error) {
@@ -113,6 +155,10 @@ func readJSONValue(dec *jsontext.Decoder) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readJSONToken(dec, tok)
+}
+
+func readJSONToken(dec *jsontext.Decoder, tok jsontext.Token) (any, error) {
 	switch tok.Kind() {
 	case '{':
 		return readJSONObject(dec)
@@ -132,10 +178,13 @@ func readJSONValue(dec *jsontext.Decoder) (any, error) {
 
 func readJSONObject(dec *jsontext.Decoder) (any, error) {
 	object := make(map[string]any)
-	for dec.PeekKind() != '}' {
+	for {
 		key, err := dec.ReadToken()
 		if err != nil {
 			return nil, err
+		}
+		if key.Kind() == '}' {
+			return object, nil
 		}
 		name := key.String()
 		value, err := readJSONValue(dec)
@@ -144,23 +193,22 @@ func readJSONObject(dec *jsontext.Decoder) (any, error) {
 		}
 		object[name] = value
 	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	return object, nil
 }
 
 func readJSONArray(dec *jsontext.Decoder) (any, error) {
 	array := make([]any, 0, 4)
-	for dec.PeekKind() != ']' {
-		value, err := readJSONValue(dec)
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		if tok.Kind() == ']' {
+			return array, nil
+		}
+		value, err := readJSONToken(dec, tok)
 		if err != nil {
 			return nil, err
 		}
 		array = append(array, value)
 	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	return array, nil
 }

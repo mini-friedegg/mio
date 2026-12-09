@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.25</span>
+    <span class="hero-chip">v0.1.26</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -126,7 +126,6 @@
       <details class="nav-group" open>
         <summary>레퍼런스</summary>
         <a href="#client">Client</a>
-        <a href="#perf">성능</a>
         <a href="#types">타입</a>
         <a href="#errors">오류</a>
       </details>
@@ -146,7 +145,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.25</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.26</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
@@ -448,28 +447,6 @@ att.ToJSON("")    // 한 줄</code></pre>
         <p><code>ToJSON</code>은 <code>&amp;</code>를 <code>\u0026</code>로 이스케이프하지 않고 JSON을 만듭니다. URL 쿼리를 말풍선에 그대로 넣을 때 씁니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="성능 벤치마크 benchmark allocs ns/op dispatch handle decodeJSON MentionIDs ToJSON">
-        <h2 id="perf">성능</h2>
-        <p>v0.1.21·v0.1.22에서 핫패스를 실측으로 고쳤습니다. Intel N100, <code>GOEXPERIMENT=jsonv2 go test ./arisa -bench . -benchmem -benchtime=200ms -count=3</code> 중앙값입니다.</p>
-        <table>
-          <thead><tr><th>벤치마크</th><th>Before</th><th>After</th></tr></thead>
-          <tbody>
-            <tr><td>메시지 디스패치</td><td>1628 ns · 924 B · 12 allocs</td><td>1380 ns · 812 B · 7 allocs</td></tr>
-            <tr><td>핸들러 체인 구성</td><td>208.5 ns · 96 B · 5 allocs</td><td>66.9 ns · 0 B · 0 allocs</td></tr>
-            <tr><td>명령어 매칭</td><td>111.1 ns · 48 B · 1 alloc</td><td>54.1 ns · 0 B · 0 allocs</td></tr>
-            <tr><td>JSON 행 파싱</td><td>11.4 µs · 5572 B · 65 allocs</td><td>5.3 µs · 2992 B · 55 allocs</td></tr>
-            <tr><td>첨부 JSON</td><td>8.7 µs · 2489 B · 49 allocs</td><td>6.4 µs · 1321 B · 29 allocs</td></tr>
-            <tr><td>이벤트 변환</td><td>8.7 µs · 4332 B · 59 allocs</td><td>2.9 µs · 2720 B · 39 allocs</td></tr>
-            <tr><td>멘션 ID</td><td>4.1 µs · 320 B · 16 allocs</td><td>69 ns · 8 B · 1 alloc</td></tr>
-            <tr><td>멘션 판별</td><td>4.1 µs · 320 B · 16 allocs</td><td>103 ns · 8 B · 1 alloc</td></tr>
-            <tr><td>방 행 변환</td><td>13.7 µs · 5511 B · 79 allocs</td><td>5.5 µs · 3840 B · 64 allocs</td></tr>
-            <tr><td>ID 배열 파싱</td><td>500 ns · 128 B · 5 allocs</td><td>240 ns · 96 B · 2 allocs</td></tr>
-            <tr><td>richText JSON</td><td>2.7 µs · 1576 B · 25 allocs</td><td>1.6 µs · 744 B · 10 allocs</td></tr>
-            <tr><td>방 지정 변환 (<code>int64</code>)</td><td>4.2 ns · 0 B · 0 allocs</td><td>2.7 ns · 0 B · 0 allocs</td></tr>
-          </tbody>
-        </table>
-        <p>핸들러 체인은 등록이 바뀔 때만 다시 만들고 메시지마다 재사용합니다. <code>recoverPanic</code>은 정상 경로에서 0 alloc입니다.</p>
-      </section>
 
       <section class="doc-sec" data-search data-keywords="Client NewClient RawQuery Decrypt HealthCheck WithCallTimeout WithUploadTimeout WithChunkSize">
         <h2 id="client">Client</h2>
@@ -529,7 +506,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.25 · Apache-2.0</span>
+        <span>mio v0.1.26 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

@@ -4,6 +4,8 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
+현재 버전: v0.1.26
+
 ## 설치
 
 ```sh
@@ -245,27 +247,6 @@ bot, _ := mio.Create("127.0.0.1:3005",
 ### 연결
 
 `Client`는 gRPC 클라이언트 keepalive를 기본으로 켭니다(`Time` 30초, `Timeout` 10초, `PermitWithoutStream`). 서버가 응답을 멈춘 half-open 연결을 붙잡고 무한정 기다리지 않고, 스트림이 없을 때도 ping으로 상태를 확인합니다. 바꾸려면 `WithDialOptions(grpc.WithKeepaliveParams(...))`를 넘깁니다.
-
-## 성능
-
-v0.1.21·v0.1.22에서 핫패스를 실측으로 고쳤습니다. 같은 머신(Intel N100), `GOEXPERIMENT=jsonv2 go test ./arisa -bench . -benchmem -benchtime=200ms -count=3` 중앙값입니다.
-
-| 벤치마크 | Before (v0.1.20) | After (v0.1.22) |
-| --- | --- | --- |
-| 메시지 디스패치 (`dispatchMessage`) | 1628 ns/op · 924 B/op · 12 allocs/op | 1380 ns/op · 812 B/op · 7 allocs/op |
-| 핸들러 체인 구성 (`handle`) | 208.5 ns/op · 96 B/op · 5 allocs/op | 66.9 ns/op · 0 B/op · 0 allocs/op |
-| 명령어 매칭 (`matchCommand`) | 111.1 ns/op · 48 B/op · 1 allocs/op | 54.1 ns/op · 0 B/op · 0 allocs/op |
-| JSON 행 파싱 (`decodeJSON`) | 11.4 µs/op · 5572 B/op · 65 allocs/op | 5.3 µs/op · 2992 B/op · 55 allocs/op |
-| 첨부 JSON (`Attachment.ToJSON`) | 8.7 µs/op · 2489 B/op · 49 allocs/op | 6.4 µs/op · 1321 B/op · 29 allocs/op |
-| 이벤트 변환 (`messageFromProto`) | 8.7 µs/op · 4332 B/op · 59 allocs/op | 2.9 µs/op · 2720 B/op · 39 allocs/op |
-| 멘션 ID (`MentionIDs`) | 4.1 µs/op · 320 B/op · 16 allocs/op | 69 ns/op · 8 B/op · 1 allocs/op |
-| 멘션 판별 (`IsMention`) | 4.1 µs/op · 320 B/op · 16 allocs/op | 103 ns/op · 8 B/op · 1 allocs/op |
-| 방 행 변환 (`channelFromRow`) | 13.7 µs/op · 5511 B/op · 79 allocs/op | 5.5 µs/op · 3840 B/op · 64 allocs/op |
-| ID 배열 파싱 (`parseJSONInt64Array`) | 500 ns/op · 128 B/op · 5 allocs/op | 240 ns/op · 96 B/op · 2 allocs/op |
-| richText JSON (`richTextJSON`) | 2.7 µs/op · 1576 B/op · 25 allocs/op | 1.6 µs/op · 744 B/op · 10 allocs/op |
-| 방 지정 변환 (`targetChannelID`, `int64`) | 4.2 ns/op · 0 B/op · 0 allocs/op | 2.7 ns/op · 0 B/op · 0 allocs/op |
-
-핸들러 체인은 등록이 바뀔 때만 다시 만들고 메시지마다 재사용하며, `recoverPanic`은 정상 경로에서 0 alloc입니다.
 
 ## 라이선스
 

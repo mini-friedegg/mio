@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -36,10 +37,11 @@ const (
 type ClientOption func(*clientConfig)
 
 type clientConfig struct {
-	dialOptions   []grpc.DialOption
-	callTimeout   time.Duration
-	uploadTimeout time.Duration
-	chunkSize     int
+	dialOptions    []grpc.DialOption
+	callTimeout    time.Duration
+	callTimeoutSet bool
+	uploadTimeout  time.Duration
+	chunkSize      int
 }
 
 func WithDialOptions(opts ...grpc.DialOption) ClientOption {
@@ -47,7 +49,10 @@ func WithDialOptions(opts ...grpc.DialOption) ClientOption {
 }
 
 func WithCallTimeout(d time.Duration) ClientOption {
-	return func(c *clientConfig) { c.callTimeout = d }
+	return func(c *clientConfig) {
+		c.callTimeout = d
+		c.callTimeoutSet = true
+	}
 }
 
 func WithUploadTimeout(d time.Duration) ClientOption {
@@ -450,11 +455,11 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 
 	paramsJSON := "[]"
 	if len(params) > 0 {
-		b, err := jsonv2.Marshal(params, jsonMarshalOptions)
+		encoded, err := marshalQueryParams(params)
 		if err != nil {
 			return nil, fmt.Errorf("arisa: marshal query params: %w", err)
 		}
-		paramsJSON = string(b)
+		paramsJSON = encoded
 	}
 
 	req := &arisav1.RawQueryRequest{Sql: sql, ParamsJson: paramsJSON}
@@ -472,7 +477,7 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 
 	rows := make([]map[string]any, 0, len(res.GetRowsJson()))
 	for i, raw := range res.GetRowsJson() {
-		value, err := decodeJSON([]byte(raw))
+		value, err := decodeJSONString(raw)
 		if err != nil {
 			return nil, fmt.Errorf("arisa: decode row %d: %w", i, err)
 		}
@@ -483,6 +488,46 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func marshalQueryParams(params []any) (string, error) {
+	if !queryParamsPlain(params) {
+		raw, err := jsonv2.Marshal(params, jsonMarshalOptions)
+		if err != nil {
+			return "", err
+		}
+		return string(raw), nil
+	}
+	out := make([]byte, 0, 2+len(params)*8)
+	out = append(out, '[')
+	for i, param := range params {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		switch value := param.(type) {
+		case int64:
+			out = strconv.AppendInt(out, value, 10)
+		case int:
+			out = strconv.AppendInt(out, int64(value), 10)
+		case int32:
+			out = strconv.AppendInt(out, int64(value), 10)
+		case uint64:
+			out = strconv.AppendUint(out, value, 10)
+		}
+	}
+	out = append(out, ']')
+	return string(out), nil
+}
+
+func queryParamsPlain(params []any) bool {
+	for _, param := range params {
+		switch param.(type) {
+		case int64, int, int32, uint64:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, userID ...int64) (string, error) {

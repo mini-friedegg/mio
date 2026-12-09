@@ -9,6 +9,13 @@ import (
 
 const channelCallTimeout = 15 * time.Second
 
+func (c *Client) channelCallTimeout() time.Duration {
+	if c != nil && c.cfg.callTimeoutSet {
+		return c.cfg.callTimeout
+	}
+	return channelCallTimeout
+}
+
 func (ch *Channel) requireClient() (*Client, error) {
 	if ch == nil {
 		return nil, ErrNilChannel
@@ -27,7 +34,7 @@ func (ch *Channel) call(ctx context.Context, fn func(context.Context, *Client) e
 	if err != nil {
 		return err
 	}
-	ctx, cancel := withTimeout(ctx, channelCallTimeout)
+	ctx, cancel := withTimeout(ctx, c.channelCallTimeout())
 	defer cancel()
 	return fn(ctx, c)
 }
@@ -38,7 +45,7 @@ func callChannel[T any](ctx context.Context, ch *Channel, fn func(context.Contex
 	if err != nil {
 		return zero, err
 	}
-	ctx, cancel := withTimeout(ctx, channelCallTimeout)
+	ctx, cancel := withTimeout(ctx, c.channelCallTimeout())
 	defer cancel()
 	return fn(ctx, c)
 }

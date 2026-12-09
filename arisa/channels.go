@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -44,17 +45,19 @@ func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 		return nil, nil
 	}
 
+	fields := make([]chatRowFields, len(rows))
 	var linkIDs, displayIDs []int64
 	linkSeen := make(map[int64]struct{}, len(rows))
 	userSeen := make(map[int64]struct{}, len(rows)*2)
-	for _, row := range rows {
-		if id := rowInt64(row, "link_id"); id != 0 {
+	for i, row := range rows {
+		fields[i] = chatRowFieldsOf(row)
+		if id := fields[i].linkID; id != 0 {
 			if _, ok := linkSeen[id]; !ok {
 				linkSeen[id] = struct{}{}
 				linkIDs = append(linkIDs, id)
 			}
 		}
-		for _, id := range displayUserIDs(jsonObject(decodeJSONValue(rowString(row, "v")))) {
+		for _, id := range fields[i].displayIDs {
 			if _, ok := userSeen[id]; !ok {
 				userSeen[id] = struct{}{}
 				displayIDs = append(displayIDs, id)
@@ -66,8 +69,8 @@ func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 	nicknames := c.userNicknames(ctx, displayIDs)
 
 	channels := make([]*Channel, 0, len(rows))
-	for _, row := range rows {
-		channels = append(channels, c.channelFromRow(row, openNames, nicknames))
+	for i, row := range rows {
+		channels = append(channels, c.channelFromFields(fields[i], row, openNames, nicknames))
 	}
 	return channels, nil
 }
@@ -141,20 +144,39 @@ func (c *Client) userNicknames(ctx context.Context, ids []int64) map[int64]strin
 	return names
 }
 
-func (c *Client) channelFromRow(row map[string]any, openNames, nicknames map[int64]string) *Channel {
-	id := rowInt64(row, "id")
-	linkID := rowInt64(row, "link_id")
-	privateMeta := decodeJSONValue(rowString(row, "private_meta"))
-	meta := jsonArray(decodeJSONValue(rowString(row, "meta")))
-	v := jsonObject(decodeJSONValue(rowString(row, "v")))
-	privateName := privateNameOf(privateMeta)
+type chatRowFields struct {
+	linkID      int64
+	displayIDs  []int64
+	meta        []any
+	v           map[string]any
+	privateMeta any
+}
 
-	name := strings.TrimSpace(openNames[linkID])
+func chatRowFieldsOf(row map[string]any) chatRowFields {
+	v := jsonObject(decodeJSONValue(rowString(row, "v")))
+	return chatRowFields{
+		linkID:      rowInt64(row, "link_id"),
+		displayIDs:  displayUserIDs(v),
+		meta:        jsonArray(decodeJSONValue(rowString(row, "meta"))),
+		v:           v,
+		privateMeta: decodeJSONValue(rowString(row, "private_meta")),
+	}
+}
+
+func (c *Client) channelFromRow(row map[string]any, openNames, nicknames map[int64]string) *Channel {
+	return c.channelFromFields(chatRowFieldsOf(row), row, openNames, nicknames)
+}
+
+func (c *Client) channelFromFields(fields chatRowFields, row map[string]any, openNames, nicknames map[int64]string) *Channel {
+	id := rowInt64(row, "id")
+	privateName := privateNameOf(fields.privateMeta)
+
+	name := strings.TrimSpace(openNames[fields.linkID])
 	if name == "" {
-		name = metaName(meta)
+		name = metaName(fields.meta)
 	}
 	if name == "" {
-		name = nicknameJoin(displayUserIDs(v), nicknames)
+		name = nicknameJoin(fields.displayIDs, nicknames)
 	}
 	if name == "" {
 		name = privateName
@@ -169,7 +191,7 @@ func (c *Client) channelFromRow(row map[string]any, openNames, nicknames map[int
 		Type:               rowString(row, "type"),
 		Name:               name,
 		PrivateName:        privateName,
-		PrivateMeta:        privateMeta,
+		PrivateMeta:        fields.privateMeta,
 		LastLogID:          rowInt64(row, "last_log_id"),
 		LastUpdatedAt:      rowInt64(row, "last_updated_at"),
 		ActiveMemberIDs:    parseJSONInt64Array(row["active_member_ids"]),
@@ -178,9 +200,9 @@ func (c *Client) channelFromRow(row map[string]any, openNames, nicknames map[int
 		LastJoinedLogID:    rowInt64(row, "last_joined_log_id"),
 		ActiveMembersCount: int(rowInt64(row, "active_members_count")),
 		IsHint:             rowInt64(row, "is_hint") != 0,
-		Meta:               meta,
-		LinkID:             linkID,
-		V:                  v,
+		Meta:               fields.meta,
+		LinkID:             fields.linkID,
+		V:                  fields.v,
 	}
 }
 
@@ -189,7 +211,7 @@ func decodeJSONValue(raw string) any {
 	if raw == "" || raw == "null" {
 		return nil
 	}
-	value, err := decodeJSON([]byte(raw))
+	value, err := decodeJSONString(raw)
 	if err != nil {
 		return nil
 	}
@@ -244,14 +266,7 @@ func displayUserIDs(v map[string]any) []int64 {
 	}
 	switch value := v["display_user_ids"].(type) {
 	case string:
-		parts := strings.Split(value, ",")
-		ids := make([]int64, 0, len(parts))
-		for _, part := range parts {
-			if id := toInt64(strings.TrimSpace(part)); id != 0 {
-				ids = append(ids, id)
-			}
-		}
-		return ids
+		return parseInt64List(value)
 	case []any:
 		ids := make([]int64, 0, len(value))
 		for _, item := range value {
@@ -263,6 +278,28 @@ func displayUserIDs(v map[string]any) []int64 {
 	default:
 		return nil
 	}
+}
+
+func parseInt64List(value string) []int64 {
+	if value == "" {
+		return nil
+	}
+	ids := make([]int64, 0, strings.Count(value, ",")+1)
+	start := 0
+	for i := 0; i <= len(value); i++ {
+		if i < len(value) && value[i] != ',' {
+			continue
+		}
+		part := strings.TrimSpace(value[start:i])
+		start = i + 1
+		if part == "" || part == "null" || part == "<nil>" {
+			continue
+		}
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil && id != 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func nicknameJoin(ids []int64, nicknames map[int64]string) string {
@@ -287,8 +324,18 @@ func idBatches(ids []int64, size int) [][]int64 {
 	return batches
 }
 
+var idPlaceholdersCache sync.Map
+
 func idPlaceholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+	if n <= 0 {
+		return ""
+	}
+	if cached, ok := idPlaceholdersCache.Load(n); ok {
+		return cached.(string)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", n), ",")
+	idPlaceholdersCache.Store(n, placeholders)
+	return placeholders
 }
 
 func int64Params(ids []int64) []any {

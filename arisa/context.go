@@ -485,14 +485,18 @@ func parseInt64Array(value string) []int64 {
 	if len(body) < 2 || body[0] != '[' || body[len(body)-1] != ']' {
 		return nil
 	}
-	body = strings.TrimSpace(body[1 : len(body)-1])
-	if body == "" {
+	inner := strings.TrimSpace(body[1 : len(body)-1])
+	if inner == "" {
 		return nil
 	}
-	parts := strings.Split(body, ",")
-	out := make([]int64, 0, len(parts))
-	for _, part := range parts {
-		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+	out := make([]int64, 0, strings.Count(inner, ",")+1)
+	start := 0
+	for i := 0; i <= len(inner); i++ {
+		if i < len(inner) && inner[i] != ',' {
+			continue
+		}
+		id, err := strconv.ParseInt(strings.TrimSpace(inner[start:i]), 10, 64)
+		start = i + 1
 		if err != nil {
 			var decoded []int64
 			if jsonv2.Unmarshal([]byte(value), &decoded, jsonUnmarshalOptions) != nil {
