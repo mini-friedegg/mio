@@ -10,12 +10,11 @@
   function applyTheme(theme) {
     root.setAttribute('data-theme', theme);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#16181d' : '#16181d');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#16181d' : '#f4f7fd');
   }
   var stored = null;
   try { stored = localStorage.getItem(THEME_KEY); } catch (e) {}
-  var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  applyTheme(stored || (prefersDark ? 'dark' : 'light'));
+  applyTheme(stored === 'dark' ? 'dark' : 'light');
 
   var themeBtn = document.getElementById('themeBtn');
   if (themeBtn) {
