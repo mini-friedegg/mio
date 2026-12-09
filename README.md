@@ -98,6 +98,8 @@ c.ReplyRawMarkdown("굵게 기울임", rich)
 
 `OnDelete`, `OnJoin`, `OnInvite`, `OnLeave`, `OnKick`, `OnRevised`
 
+핸들러에서 panic이 나면 `debug.Stack()`과 함께 로그만 남기고 봇은 계속 돕니다.
+
 ## 라이선스
 
 Apache-2.0
