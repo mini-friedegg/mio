@@ -570,7 +570,7 @@ func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
 	if size <= len(c.Raw.Text) {
 		return
 	}
-	body, err := fetchLongText(c.Context(), c.ChannelID(), c.ID, size, c.Raw.Text, freshWindow)
+	body, err := fetchLongText(c.Context(), botADBSerial(c.bot), c.ChannelID(), c.ID, size, c.Raw.Text, freshWindow)
 	if err != nil {
 		c.bot.logf("[go-arisa] longtext %d/%d: %v", c.ChannelID(), c.ID, err)
 		return
@@ -581,7 +581,7 @@ func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
 	c.Text = string(body)
 }
 
-func fetchLongText(ctx context.Context, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
+func fetchLongText(ctx context.Context, explicitSerial string, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			body, err = nil, fmt.Errorf("arisa: long text %d: %v", messageID, r)
@@ -595,7 +595,7 @@ func fetchLongText(ctx context.Context, channelID, messageID int64, size int, pr
 	if err != nil {
 		return nil, err
 	}
-	serial, err := adbSerial(ctx, path)
+	serial, err := adbSerial(ctx, path, explicitSerial)
 	if err != nil {
 		return nil, err
 	}

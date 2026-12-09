@@ -33,16 +33,24 @@ func (l *linkIDCache[K]) load(key K) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	linkID, _ := cached.(int64)
+	linkID, ok := cached.(int64)
+	if !ok {
+		l.ids.LoadAndDelete(key)
+		return 0, false
+	}
 	return linkID, true
 }
 
 func (l *linkIDCache[K]) store(key K, linkID int64) {
-	if l.count.Load() >= channelLinkCacheLimit {
+	if _, ok := l.ids.Load(key); ok {
 		return
 	}
-	if _, loaded := l.ids.LoadOrStore(key, linkID); !loaded {
-		l.count.Add(1)
+	if l.count.Add(1) > channelLinkCacheLimit {
+		l.count.Add(-1)
+		return
+	}
+	if _, loaded := l.ids.LoadOrStore(key, linkID); loaded {
+		l.count.Add(-1)
 	}
 }
 
@@ -81,7 +89,13 @@ func (c *Client) openChatMembers(ctx context.Context, channelID int64) ([]*Membe
 		}()
 	}
 	for i := range rows {
-		jobs <- i
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			close(jobs)
+			wg.Wait()
+			return nil, ctx.Err()
+		}
 	}
 	close(jobs)
 	wg.Wait()
@@ -221,7 +235,9 @@ func (c *Client) fillLinkID(ctx context.Context, ch *Channel) {
 		return
 	}
 	ch.LinkID = rowInt64(rows[0], "link_id")
-	c.linkIDs.store(ch.ID, ch.LinkID)
+	if ch.LinkID != 0 {
+		c.linkIDs.store(ch.ID, ch.LinkID)
+	}
 }
 
 func (c *Client) profileLinkID(ctx context.Context, ch *Channel, user *User) int64 {
@@ -243,6 +259,8 @@ func (c *Client) profileLinkID(ctx context.Context, ch *Channel, user *User) int
 		return 0
 	}
 	linkID := rowInt64(rows[0], "profile_link_id")
-	c.profileLinks.store(key, linkID)
+	if linkID != 0 {
+		c.profileLinks.store(key, linkID)
+	}
 	return linkID
 }

@@ -140,7 +140,7 @@ func (ch *Channel) Enter(ctx context.Context) error {
 }
 
 func (ch *Channel) enterRoom(ctx context.Context) error {
-	path, serial, err := adbTarget(ctx)
+	path, serial, err := adbTarget(ctx, botADBSerial(ch.bot))
 	if err != nil {
 		return err
 	}

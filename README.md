@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v0.1.31
+현재 버전: v0.1.32
 
 ## 설치
 
@@ -89,6 +89,7 @@ ch.GetRecentChats(ctx, mio.WithCount(10))
 - `GetChannel(ctx, 이름·ID) (*Channel, error)`, `GetChannels(ctx, 이름·ID)`, `GetAllChannels(ctx)`
 - `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`, `ReplyLocation(ctx, 방, 위치)`, `ReplyMiniEmoji(ctx, 방, 본문, 임티...)`, `ReplyProfile(ctx, 방, 프로필)`, `ReplyContact(ctx, 방, 연락처)`, `ReplyMedia(ctx, 방, 입력, 옵션...)`, `ReplyImage(ctx, 방, 경로·URL, 미디어 옵션...)`
 - `Client()`, `GetAot(ctx)`, `Commands()`, `KakaoLink(appKey, origin)`
+- 옵션: `WithPrefix`, `WithIgnoreMine`, `WithReconnectDelay`, `WithHandlerTimeout`, `WithMaxConcurrent`, `WithPerRoomOrder`, `WithMaxRoomQueue`, `WithDrainTimeout`, `WithADBSerial(serial)`, `WithClientOptions`
 
 ### 핸들러
 
@@ -180,7 +181,7 @@ _ = ch
 - `ErrEmptyTarget` — 방 이름이 비어 있음
 - `ErrChannelNotFound` — 그 이름의 방이 없음
 - `ErrKakaoLinkNotInitialized`·`ErrKakaoLinkLogin`·`ErrKakaoLink2FA`·`ErrKakaoLinkReceiverNotFound`·`ErrKakaoLinkSend`
-- `AdbError` — adb 공유 인텐트 전송 실패. `Serial`·`Output`·`Err`를 가지고 `errors.As`로 꺼냅니다.
+- `ADBError` — adb 공유 인텐트 전송 실패. `Serial`·`Output`·`Err`를 가지고 `errors.As`로 꺼냅니다.
 
 `GetChannel`과 `GetChannels` 모두 찾지 못하면 `ErrChannelNotFound`를 감싼 오류를 돌려줍니다.
 
@@ -215,7 +216,7 @@ c.ReplyRawMarkdown("굵게 기울임", rich)
 c.ReplyMarkdown("**굵게**", mio.WithTarget("내 채팅방"))
 ```
 
-두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다. `WithThread`는 마크다운 전송에 적용되지 않습니다(인텐트에 스레드 필드가 없음).
+두 메서드는 adb 공유 인텐트로 전송하므로 `adb`가 필요합니다. 쓸 기기는 `WithADBSerial(serial)` → `ADB_SERIAL`·`ANDROID_SERIAL` 환경변수 → 온라인 기기가 1대일 때 그 기기 순으로 정하고, 2대 이상이면 어느 기기인지 알 수 없으므로 보내지 않고 오류를 돌려줍니다. `ADB_PATH`로 adb 실행 파일을 바꿉니다. `WithThread`는 마크다운 전송에 적용되지 않습니다(인텐트에 스레드 필드가 없음).
 
 ### 위치
 
@@ -298,7 +299,7 @@ bot.ReplyContact(ctx, int64(465883954619222), ct)
 
 - 네 필드가 전부 비면 보내지 않고 오류를 돌려줍니다(`Name`이 비면 `Phone`·`Fax`·`Email` 순서로 첫 값을 이름으로 씁니다).
 - 값 안의 줄바꿈(`\r`, `\n`)은 vCard 3.0 규칙대로 `\n`으로 바꾸고 `\`·`;`·`,`는 이스케이프합니다.
-- 파일 공유에는 기기의 `io.zugu.fileprovider`가 필요합니다. 없으면 `Error: io.zugu.fileprovider is not installed ...`가 담긴 `*AdbError`를 돌려줍니다.
+- 파일 공유에는 기기의 `io.zugu.fileprovider`가 필요합니다. 없으면 `Error: io.zugu.fileprovider is not installed ...`가 담긴 `*ADBError`를 돌려줍니다.
 - 카톡은 받은 `.vcard`를 카드로 다시 직렬화하면서 이름·전화·팩스·이메일만 남깁니다. 그래서 `Contact`도 이 네 필드만 받습니다.
 - vCard는 `/sdcard/Download/mio-contact.vcf`에 잠깐 쓰고, 전송 8초 뒤 지웁니다.
 

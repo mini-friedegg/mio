@@ -104,6 +104,13 @@ func WithPrefix(prefix string) BotOption {
 	}
 }
 
+func WithADBSerial(serial string) BotOption {
+	return func(b *Bot) error {
+		b.adbSerial = strings.TrimSpace(serial)
+		return nil
+	}
+}
+
 func WithIgnoreMine(ignore bool) BotOption {
 	return func(b *Bot) error {
 		b.ignoreMine = ignore
@@ -137,7 +144,8 @@ func WithClientOptions(opts ...ClientOption) BotOption {
 }
 
 type Bot struct {
-	addr string
+	addr      string
+	adbSerial string
 
 	prefix         string
 	ignoreMine     bool

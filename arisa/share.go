@@ -11,14 +11,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	jsonv2 "encoding/json/v2"
 )
 
 const (
-	defaultAdbPath   = "adb"
+	defaultADBPath   = "adb"
 	locationMimeType = "text/location"
 	contactMimeType  = "text/x-vcard"
 	contactFileName  = "mio-contact.vcf"
@@ -29,15 +28,15 @@ const (
 
 const adbTimeout = 20 * time.Second
 
-var adbMu sync.Mutex
+var adbSem = make(chan struct{}, 1)
 
-type AdbError struct {
+type ADBError struct {
 	Serial string
 	Output string
 	Err    error
 }
 
-func (e *AdbError) Error() string {
+func (e *ADBError) Error() string {
 	if e == nil {
 		return "arisa: adb send"
 	}
@@ -53,7 +52,7 @@ func (e *AdbError) Error() string {
 	return "arisa: adb send: " + e.Err.Error() + ": " + detail
 }
 
-func (e *AdbError) Unwrap() error {
+func (e *ADBError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
@@ -67,9 +66,9 @@ func (rt RichText) attachment() Attachment {
 	return Attachment{"richText": rt}
 }
 
-func richTextJSON(rich RichText) (string, error) {
+func richTextJSON(rich RichText) string {
 	if rich.Empty() {
-		return "", nil
+		return ""
 	}
 	var b strings.Builder
 	b.Grow(32 + len(rich.Bold)*8 + len(rich.Italic)*8 + len(rich.Strike)*8)
@@ -103,11 +102,11 @@ func richTextJSON(rich RichText) (string, error) {
 	write("italic", rich.Italic)
 	write("strike", rich.Strike)
 	b.WriteString("}}")
-	return b.String(), nil
+	return b.String()
 }
 
 func adbExecutable() (string, error) {
-	path := defaultAdbPath
+	path := defaultADBPath
 	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
 		path = value
 	}
@@ -117,7 +116,10 @@ func adbExecutable() (string, error) {
 	return path, nil
 }
 
-func adbSerial(ctx context.Context, path string) (string, error) {
+func adbSerial(ctx context.Context, path, explicit string) (string, error) {
+	if value := strings.TrimSpace(explicit); value != "" {
+		return value, nil
+	}
 	for _, name := range []string{"ADB_SERIAL", "ANDROID_SERIAL"} {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 			return value, nil
@@ -129,6 +131,9 @@ func adbSerial(ctx context.Context, path string) (string, error) {
 	}
 	if len(serials) == 0 {
 		return "", errors.New("arisa: cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
+	}
+	if len(serials) > 1 {
+		return "", fmt.Errorf("arisa: cannot send message: %d adb devices are connected (%s), so the target is ambiguous; set WithADBSerial or ADB_SERIAL", len(serials), strings.Join(serials, ", "))
 	}
 	return serials[0], nil
 }
@@ -151,12 +156,12 @@ func adbSerials(ctx context.Context, path string) ([]string, error) {
 	return serials, nil
 }
 
-func adbTarget(ctx context.Context) (string, string, error) {
+func adbTarget(ctx context.Context, explicit string) (string, string, error) {
 	path, err := adbExecutable()
 	if err != nil {
 		return "", "", err
 	}
-	serial, err := adbSerial(ctx, path)
+	serial, err := adbSerial(ctx, path, explicit)
 	if err != nil {
 		return "", "", err
 	}
@@ -172,12 +177,12 @@ func runAdbIntent(ctx context.Context, path, serial, script string) error {
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Run(); err != nil {
-		return &AdbError{Serial: serial, Output: output.String(), Err: err}
+		return &ADBError{Serial: serial, Output: output.String(), Err: err}
 	}
 	result := output.String()
 	for _, failure := range []string{"Error:", "Exception", "Failure"} {
 		if strings.Contains(result, failure) {
-			return &AdbError{Serial: serial, Output: result}
+			return &ADBError{Serial: serial, Output: result}
 		}
 	}
 	return nil
@@ -194,7 +199,7 @@ func adbCommand(ctx context.Context, path, serial string, args ...string) ([]byt
 	cmd.Stdout = &output
 	cmd.Stderr = &failure
 	if err := cmd.Run(); err != nil {
-		return nil, &AdbError{Serial: serial, Output: failure.String() + output.String(), Err: err}
+		return nil, &ADBError{Serial: serial, Output: failure.String() + output.String(), Err: err}
 	}
 	return output.Bytes(), nil
 }
@@ -203,21 +208,19 @@ func lockAdb(ctx context.Context) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	acquired := make(chan struct{})
-	go func() {
-		adbMu.Lock()
-		close(acquired)
-	}()
 	select {
-	case <-acquired:
-		return adbMu.Unlock, nil
+	case adbSem <- struct{}{}:
+		return func() { <-adbSem }, nil
 	case <-ctx.Done():
-		go func() {
-			<-acquired
-			adbMu.Unlock()
-		}()
 		return nil, ctx.Err()
 	}
+}
+
+func botADBSerial(b *Bot) string {
+	if b == nil {
+		return ""
+	}
+	return b.adbSerial
 }
 
 func adbIntentScript(channelID int64, text, attachment string) string {
@@ -277,7 +280,7 @@ func shellQuote(value string) string {
 	return b.String()
 }
 
-func sendShare(ctx context.Context, channelID int64, attachment func() (string, error), script func(int64, string) string) error {
+func sendShare(ctx context.Context, explicitSerial string, channelID int64, attachment func() (string, error), script func(int64, string) string) error {
 	if channelID == 0 {
 		return ErrInvalidChannelID
 	}
@@ -285,9 +288,12 @@ func sendShare(ctx context.Context, channelID int64, attachment func() (string, 
 	if err != nil {
 		return err
 	}
-	adbMu.Lock()
-	defer adbMu.Unlock()
-	path, serial, err := adbTarget(ctx)
+	release, err := lockAdb(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	path, serial, err := adbTarget(ctx, explicitSerial)
 	if err != nil {
 		return err
 	}
@@ -300,22 +306,22 @@ func textScript(text string) func(int64, string) string {
 	}
 }
 
-func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
+func sendMarkdown(ctx context.Context, serial string, channelID int64, markdown string) error {
 	parsed := parseMarkdown(markdown)
-	return sendRawMarkdown(ctx, channelID, parsed.text, parsed.richText)
+	return sendRawMarkdown(ctx, serial, channelID, parsed.text, parsed.richText)
 }
 
-func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich RichText) error {
-	return sendShare(ctx, channelID, func() (string, error) {
+func sendRawMarkdown(ctx context.Context, serial string, channelID int64, text string, rich RichText) error {
+	return sendShare(ctx, serial, channelID, func() (string, error) {
 		if strings.TrimSpace(text) == "" {
 			return "", errors.New("arisa: markdown message is empty")
 		}
-		return richTextJSON(rich)
+		return richTextJSON(rich), nil
 	}, textScript(text))
 }
 
-func sendLocation(ctx context.Context, channelID int64, loc Location) error {
-	return sendShare(ctx, channelID, loc.attachmentJSON, locationIntentScript)
+func sendLocation(ctx context.Context, serial string, channelID int64, loc Location) error {
+	return sendShare(ctx, serial, channelID, loc.attachmentJSON, locationIntentScript)
 }
 
 func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
@@ -328,7 +334,7 @@ func (c *ChatContext) ReplyMarkdown(text string, opts ...SendOption) error {
 	if err != nil {
 		return err
 	}
-	return sendMarkdown(ctx, channelID, text)
+	return sendMarkdown(ctx, botADBSerial(c.bot), channelID, text)
 }
 
 func chatReplyTo[T Target](c *ChatContext, target T, send func(context.Context, int64) error) error {
@@ -357,7 +363,7 @@ func botReplyTo[T Target](ctx context.Context, b *Bot, target T, send func(conte
 
 func (c *ChatContext) ReplyMarkdownTo[T Target](target T, text string) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendMarkdown(ctx, channelID, text)
+		return sendMarkdown(ctx, botADBSerial(c.bot), channelID, text)
 	})
 }
 
@@ -371,12 +377,12 @@ func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText, opts ...SendO
 	if err != nil {
 		return err
 	}
-	return sendRawMarkdown(ctx, channelID, text, rich)
+	return sendRawMarkdown(ctx, botADBSerial(c.bot), channelID, text, rich)
 }
 
 func (c *ChatContext) ReplyRawMarkdownTo[T Target](target T, text string, rich RichText) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendRawMarkdown(ctx, channelID, text, rich)
+		return sendRawMarkdown(ctx, botADBSerial(c.bot), channelID, text, rich)
 	})
 }
 
@@ -390,7 +396,7 @@ func (b *Bot) ReplyMarkdown[T Target](ctx context.Context, target T, text string
 	if err != nil {
 		return err
 	}
-	return sendMarkdown(ctx, channelID, text)
+	return sendMarkdown(ctx, botADBSerial(b), channelID, text)
 }
 
 func (b *Bot) ReplyRawMarkdown[T Target](ctx context.Context, target T, text string, rich RichText, opts ...SendOption) error {
@@ -403,7 +409,7 @@ func (b *Bot) ReplyRawMarkdown[T Target](ctx context.Context, target T, text str
 	if err != nil {
 		return err
 	}
-	return sendRawMarkdown(ctx, channelID, text, rich)
+	return sendRawMarkdown(ctx, botADBSerial(b), channelID, text, rich)
 }
 
 type Location struct {
@@ -457,18 +463,18 @@ func (c *ChatContext) ReplyLocation(loc Location) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	return sendLocation(c.Context(), c.ChannelID(), loc)
+	return sendLocation(c.Context(), botADBSerial(c.bot), c.ChannelID(), loc)
 }
 
 func (c *ChatContext) ReplyLocationTo[T Target](target T, loc Location) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendLocation(ctx, channelID, loc)
+		return sendLocation(ctx, botADBSerial(c.bot), channelID, loc)
 	})
 }
 
 func (b *Bot) ReplyLocation[T Target](ctx context.Context, target T, loc Location) error {
 	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
-		return sendLocation(ctx, channelID, loc)
+		return sendLocation(ctx, botADBSerial(b), channelID, loc)
 	})
 }
 
@@ -539,8 +545,8 @@ func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
 	return strings.TrimRight(string(raw), "\n"), nil
 }
 
-func sendMiniEmoji(ctx context.Context, channelID int64, text string, emojis []MiniEmoji) error {
-	return sendShare(ctx, channelID, func() (string, error) {
+func sendMiniEmoji(ctx context.Context, serial string, channelID int64, text string, emojis []MiniEmoji) error {
+	return sendShare(ctx, serial, channelID, func() (string, error) {
 		return miniEmojiAttachmentJSON(text, emojis)
 	}, textScript(text))
 }
@@ -549,18 +555,18 @@ func (c *ChatContext) ReplyMiniEmoji(text string, emojis ...MiniEmoji) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	return sendMiniEmoji(c.Context(), c.ChannelID(), text, emojis)
+	return sendMiniEmoji(c.Context(), botADBSerial(c.bot), c.ChannelID(), text, emojis)
 }
 
 func (c *ChatContext) ReplyMiniEmojiTo[T Target](target T, text string, emojis ...MiniEmoji) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendMiniEmoji(ctx, channelID, text, emojis)
+		return sendMiniEmoji(ctx, botADBSerial(c.bot), channelID, text, emojis)
 	})
 }
 
 func (b *Bot) ReplyMiniEmoji[T Target](ctx context.Context, target T, text string, emojis ...MiniEmoji) error {
 	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
-		return sendMiniEmoji(ctx, channelID, text, emojis)
+		return sendMiniEmoji(ctx, botADBSerial(b), channelID, text, emojis)
 	})
 }
 
@@ -626,26 +632,26 @@ func profileIntentScript(channelID int64, attachment string) string {
 	})
 }
 
-func sendProfile(ctx context.Context, channelID int64, p ProfileCard) error {
-	return sendShare(ctx, channelID, p.attachmentJSON, profileIntentScript)
+func sendProfile(ctx context.Context, serial string, channelID int64, p ProfileCard) error {
+	return sendShare(ctx, serial, channelID, p.attachmentJSON, profileIntentScript)
 }
 
 func (c *ChatContext) ReplyProfile(p ProfileCard) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	return sendProfile(c.Context(), c.ChannelID(), p)
+	return sendProfile(c.Context(), botADBSerial(c.bot), c.ChannelID(), p)
 }
 
 func (c *ChatContext) ReplyProfileTo[T Target](target T, p ProfileCard) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendProfile(ctx, channelID, p)
+		return sendProfile(ctx, botADBSerial(c.bot), channelID, p)
 	})
 }
 
 func (b *Bot) ReplyProfile[T Target](ctx context.Context, target T, p ProfileCard) error {
 	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
-		return sendProfile(ctx, channelID, p)
+		return sendProfile(ctx, botADBSerial(b), channelID, p)
 	})
 }
 
@@ -780,25 +786,25 @@ func contactIntentScript(channelID int64, vcard string) string {
 	return b.String()
 }
 
-func sendContact(ctx context.Context, channelID int64, ct Contact) error {
-	return sendShare(ctx, channelID, ct.vCard, contactIntentScript)
+func sendContact(ctx context.Context, serial string, channelID int64, ct Contact) error {
+	return sendShare(ctx, serial, channelID, ct.vCard, contactIntentScript)
 }
 
 func (c *ChatContext) ReplyContact(ct Contact) error {
 	if c == nil {
 		return ErrNilChat
 	}
-	return sendContact(c.Context(), c.ChannelID(), ct)
+	return sendContact(c.Context(), botADBSerial(c.bot), c.ChannelID(), ct)
 }
 
 func (c *ChatContext) ReplyContactTo[T Target](target T, ct Contact) error {
 	return chatReplyTo(c, target, func(ctx context.Context, channelID int64) error {
-		return sendContact(ctx, channelID, ct)
+		return sendContact(ctx, botADBSerial(c.bot), channelID, ct)
 	})
 }
 
 func (b *Bot) ReplyContact[T Target](ctx context.Context, target T, ct Contact) error {
 	return botReplyTo(ctx, b, target, func(ctx context.Context, channelID int64) error {
-		return sendContact(ctx, channelID, ct)
+		return sendContact(ctx, botADBSerial(b), channelID, ct)
 	})
 }

@@ -196,6 +196,10 @@ func WithMaxRoomQueue(n int) BotOption {
 	return arisa.WithMaxRoomQueue(n)
 }
 
+func WithADBSerial(serial string) BotOption {
+	return arisa.WithADBSerial(serial)
+}
+
 func WithAliases(names ...string) CommandOption {
 	return arisa.WithAliases(names...)
 }
