@@ -3,6 +3,7 @@ package arisa
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -10,6 +11,10 @@ import (
 const (
 	defaultMaxConcurrent = 64
 	defaultDrainTimeout  = 5 * time.Second
+	defaultMaxRoomQueue  = 256
+
+	roomQueueShrinkAt    = 64
+	roomQueueShrinkRatio = 4
 )
 
 func WithMaxConcurrent(n int) BotOption {
@@ -33,9 +38,49 @@ func WithDrainTimeout(d time.Duration) BotOption {
 	}
 }
 
+func WithMaxRoomQueue(n int) BotOption {
+	return func(b *Bot) error {
+		if n <= 0 {
+			b.maxRoomQueue = defaultMaxRoomQueue
+			return nil
+		}
+		b.maxRoomQueue = n
+		return nil
+	}
+}
+
 type roomQueue struct {
 	pending []func()
+	notFull chan struct{}
 	running bool
+}
+
+func (q *roomQueue) push(run func()) {
+	q.pending = append(q.pending, run)
+}
+
+func (q *roomQueue) take() func() {
+	task := q.pending[0]
+	q.pending[0] = nil
+	q.pending = q.pending[1:]
+	if cap(q.pending) > roomQueueShrinkAt && len(q.pending)*roomQueueShrinkRatio <= cap(q.pending) {
+		q.pending = slices.Clone(q.pending)
+	}
+	return task
+}
+
+func (q *roomQueue) fullSignal() chan struct{} {
+	if q.notFull == nil {
+		q.notFull = make(chan struct{})
+	}
+	return q.notFull
+}
+
+func (q *roomQueue) wake() {
+	if q.notFull != nil {
+		close(q.notFull)
+		q.notFull = nil
+	}
 }
 
 type tracker struct {
@@ -114,27 +159,71 @@ func (b *Bot) submit(ctx context.Context, channelID int64, run func()) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	task := func() {
-		if !b.acquire(ctx) {
-			return
-		}
-		defer b.release()
-		run()
-	}
-
 	if !b.perRoomOrder || channelID == 0 {
-		if !b.begin() {
-			return
-		}
-		go func() {
-			defer b.inflight.done()
-			task()
-		}()
+		b.submitNow(ctx, run)
 		return
 	}
+	b.submitOrdered(ctx, channelID, run)
+}
 
-	b.roomsMu.Lock()
+func (b *Bot) submitNow(ctx context.Context, run func()) {
+	if !b.begin() {
+		return
+	}
+	if !b.acquire(ctx) {
+		b.inflight.done()
+		return
+	}
+	go func() {
+		defer b.inflight.done()
+		defer b.release()
+		run()
+	}()
+}
+
+func (b *Bot) submitOrdered(ctx context.Context, channelID int64, run func()) {
+	limit := b.roomQueueLimit()
+	for {
+		b.roomsMu.Lock()
+		if b.stopped() {
+			b.roomsMu.Unlock()
+			return
+		}
+		q := b.roomOf(channelID)
+		if len(q.pending) < limit {
+			q.push(func() {
+				if !b.acquire(ctx) {
+					return
+				}
+				defer b.release()
+				run()
+			})
+			spawn := !q.running
+			q.running = true
+			b.roomsMu.Unlock()
+			if !spawn {
+				return
+			}
+			if !b.begin() {
+				b.retireRoom(channelID, q)
+				return
+			}
+			go b.runRoom(channelID, q)
+			return
+		}
+		full := q.fullSignal()
+		b.roomsMu.Unlock()
+		select {
+		case <-full:
+		case <-b.closed:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (b *Bot) roomOf(channelID int64) *roomQueue {
 	q := b.rooms[channelID]
 	if q == nil {
 		if b.rooms == nil {
@@ -143,19 +232,14 @@ func (b *Bot) submit(ctx context.Context, channelID int64, run func()) {
 		q = &roomQueue{}
 		b.rooms[channelID] = q
 	}
-	q.pending = append(q.pending, task)
-	spawn := !q.running
-	q.running = true
-	b.roomsMu.Unlock()
+	return q
+}
 
-	if !spawn {
-		return
+func (b *Bot) roomQueueLimit() int {
+	if b.maxRoomQueue > 0 {
+		return b.maxRoomQueue
 	}
-	if !b.begin() {
-		b.retireRoom(channelID, q)
-		return
-	}
-	go b.runRoom(channelID, q)
+	return defaultMaxRoomQueue
 }
 
 func (b *Bot) runRoom(channelID int64, q *roomQueue) {
@@ -167,12 +251,12 @@ func (b *Bot) runRoom(channelID int64, q *roomQueue) {
 			if b.rooms[channelID] == q {
 				delete(b.rooms, channelID)
 			}
+			q.wake()
 			b.roomsMu.Unlock()
 			return
 		}
-		task := q.pending[0]
-		q.pending[0] = nil
-		q.pending = q.pending[1:]
+		task := q.take()
+		q.wake()
 		b.roomsMu.Unlock()
 		task()
 	}
@@ -184,6 +268,15 @@ func (b *Bot) retireRoom(channelID int64, q *roomQueue) {
 	q.running = false
 	if b.rooms[channelID] == q {
 		delete(b.rooms, channelID)
+	}
+	q.wake()
+	b.roomsMu.Unlock()
+}
+
+func (b *Bot) wakeRooms() {
+	b.roomsMu.Lock()
+	for _, q := range b.rooms {
+		q.wake()
 	}
 	b.roomsMu.Unlock()
 }
@@ -239,6 +332,7 @@ func (b *Bot) CloseContext(ctx context.Context) error {
 			close(b.closed)
 		}
 	})
+	b.wakeRooms()
 	b.closeStream()
 
 	if ctx == nil {

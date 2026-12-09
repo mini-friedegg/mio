@@ -192,6 +192,10 @@ func WithDrainTimeout(d time.Duration) BotOption {
 	return arisa.WithDrainTimeout(d)
 }
 
+func WithMaxRoomQueue(n int) BotOption {
+	return arisa.WithMaxRoomQueue(n)
+}
+
 func WithAliases(names ...string) CommandOption {
 	return arisa.WithAliases(names...)
 }

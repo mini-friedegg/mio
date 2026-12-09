@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v0.1.29
+현재 버전: v0.1.30
 
 ## 설치
 
@@ -87,8 +87,7 @@ ch.GetRecentChats(ctx, mio.WithCount(10))
 - `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `OnPanic`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
 - `Start(ctx)` / `Close()` / `CloseContext(ctx)` / `Wait()` — 수신 시작과 종료(`Close`는 실행 중 핸들러를 기다림)
 - `GetChannel(ctx, 이름·ID) (*Channel, error)`, `GetChannels(ctx, 이름·ID)`, `GetAllChannels(ctx)`
-- `FavoriteChannels(ctx)`, `PinnedChannels(ctx)`, `NotificationKeywords(ctx)` — 즐겨찾기·고정 방과 키워드 알림 (`adb` 필요)
-- `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`, `ReplyLocation(ctx, 방, 위치)`, `ReplyMiniEmoji(ctx, 방, 본문, 임티...)`, `ReplyProfile(ctx, 방, 프로필)`, `ReplyContact(ctx, 방, 연락처)`
+- `Reply(ctx, 방, 본문, 옵션...)`, `ReplyMarkdown(ctx, 방, 본문, 옵션...)`, `ReplyRawMarkdown(ctx, 방, 본문, richText, 옵션...)`, `ReplyLocation(ctx, 방, 위치)`, `ReplyMiniEmoji(ctx, 방, 본문, 임티...)`, `ReplyProfile(ctx, 방, 프로필)`, `ReplyContact(ctx, 방, 연락처)`, `ReplyMedia(ctx, 방, 입력, 옵션...)`, `ReplyImage(ctx, 방, 경로·URL, 미디어 옵션...)`
 - `Client()`, `GetAot(ctx)`, `Commands()`, `KakaoLink(appKey, origin)`
 
 ### 핸들러
@@ -151,18 +150,8 @@ log.Println(ch.LinkID)           // 오픈채팅방 링크 ID (일반방은 0)
 ```
 
 - `Member` — `ID`(`open_chat_member.user_id` 또는 `active_member_ids`의 유저 ID), `Nickname`, `Type`(`host`·`moderator`·`member`·`bot`·`unknown`), `LinkMemberType`(오픈채팅 원본 `link_member_type`), `ProfileImageURL`, `FullProfileImageURL`, `OriginalProfileImageURL`, `LinkID`(오픈채팅의 오픈링크 프로필 ID, `profile_link_id`), `RoomLinkID`(방 링크 ID, `link_id`), `Privilege`, `Report`, `Active`(오픈채팅 `type`이 1000인지 — 나간 멤버는 `false`, 일반방·팀채팅은 `true`)
-- `Channel.LinkID`는 오픈채팅방의 `link_id`입니다. `GetAllChannels`·`GetChannel`·`FavoriteChannels`·`PinnedChannels`와 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 값이 비어 있으면 `chat_rooms.link_id`를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.
+- `Channel.LinkID`는 오픈채팅방의 `link_id`입니다. `GetAllChannels`·`GetChannel`과 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 값이 비어 있으면 `chat_rooms.link_id`를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.
 - 오픈채팅인데 `open_chat_member`에 행이 없거나, 일반방·팀채팅의 `active_member_ids`가 비어 있으면 `nil, nil`입니다.
-
-### 즐겨찾기·고정·키워드
-
-`adb`로 `/data/data/com.kakao.talk/files/datastore/Feature_DataStore.pref.preferences_pb`를 읽어 외부 protobuf 의존성 없이 디코딩합니다. `adb`가 없거나 기기가 붙어 있지 않으면 오류를 돌려줍니다.
-
-```go
-favorites, err := bot.FavoriteChannels(ctx)    // favorite_items의 c_<chatID>
-pinned, err := bot.PinnedChannels(ctx)         // pinned_chatrooms (없으면 빈 슬라이스)
-keywords, err := bot.NotificationKeywords(ctx) // notificationKeyword, 쉼표로 나눔
-```
 
 ### Client
 
@@ -347,15 +336,16 @@ bot.Use(func(c *mio.ChatContext, next mio.Handler) error {
 
 ### 동시성
 
-v0.1.24에서 방별 순서·동시 실행 상한·`Close()` 대기를 넣었습니다. 핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 상한을 넘지 않습니다.
+v0.1.24에서 방별 순서·동시 실행 상한·`Close()` 대기를, v0.1.30에서 방별 큐 상한과 실제 백프레셔를 넣었습니다. 핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 상한을 넘지 않습니다.
 
 | 옵션 | 기본값 | 설명 |
 | --- | --- | --- |
 | `WithMaxConcurrent(n)` | `64` | 동시에 도는 핸들러 고루틴 상한 (`n <= 0`이면 무제한) |
 | `WithPerRoomOrder(enabled)` | `true` | 같은 방의 메시지·피드를 들어온 순서대로 하나씩 실행 |
+| `WithMaxRoomQueue(n)` | `256` | 방 하나가 대기시킬 수 있는 이벤트 수 상한 (`n <= 0`이면 기본값) |
 | `WithDrainTimeout(d)` | `5s` | `Close()`가 실행 중 핸들러를 기다리는 시간 (`d <= 0`이면 제한 없이) |
 
-수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣습니다. 같은 방(`channelID`)은 큐에서 하나씩 꺼내 순서대로 실행되고 다른 방은 병렬로 돌며, 동시에 실행되는 수는 `WithMaxConcurrent` 안에서 유지됩니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다.
+수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣습니다. 같은 방(`channelID`)은 큐에서 하나씩 꺼내 순서대로 실행되고 다른 방은 병렬로 돌며, 동시에 실행되는 수는 `WithMaxConcurrent` 안에서 유지됩니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다. 방 하나의 큐가 `WithMaxRoomQueue`만큼 차면 수신 루프가 그 방에 자리가 날 때까지 기다리므로, 한 방에 몰린 이벤트가 메모리와 고루틴으로 무한정 쌓이지 않습니다. `WithPerRoomOrder(false)`도 동시 실행 슬롯을 먼저 잡은 뒤에 핸들러 고루틴을 만들어 폭주가 수신 루프에서 멈춥니다. 기다리던 수신 루프는 `ctx` 취소나 `Close()`에서 바로 풀리고, 방별 큐는 이벤트를 꺼낼 때 남은 양에 비해 배킹 배열이 크면 줄여서 복사합니다.
 
 `Close()`는 `closed`를 닫고 이벤트 스트림을 끊은 뒤 실행 중인 핸들러가 끝날 때까지(기본 5초) 기다렸다가 gRPC 연결을 닫습니다. 핸들러에서 마지막 `Reply`까지 마칠 수 있습니다. 대기 시간을 직접 정하려면 `CloseContext(ctx)`, 제한 없이 기다리려면 `Wait()`를 씁니다. `Start(ctx)`도 반환 전에 같은 대기를 합니다.
 
@@ -363,6 +353,7 @@ v0.1.24에서 방별 순서·동시 실행 상한·`Close()` 대기를 넣었습
 bot, _ := mio.Create("127.0.0.1:3005",
 	mio.WithMaxConcurrent(32),
 	mio.WithPerRoomOrder(true),
+	mio.WithMaxRoomQueue(128),
 	mio.WithDrainTimeout(3*time.Second),
 )
 ```

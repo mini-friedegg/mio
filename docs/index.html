@@ -83,7 +83,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.29</span>
+    <span class="hero-chip">v0.1.30</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -150,7 +150,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.29</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.30</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운·위치·미니이모티콘·프로필·연락처 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>·<code>ReplyLocation</code>·<code>ReplyMiniEmoji</code>·<code>ReplyProfile</code>·<code>ReplyContact</code>)에만 필요합니다.</p>
@@ -217,7 +217,7 @@ c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ch.GetRecentChats(ctx, mio.WithCount(10))</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithMaxConcurrent WithPerRoomOrder WithDrainTimeout LongText 동시성 동시실행 순서 Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
+      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout WithMaxConcurrent WithPerRoomOrder WithMaxRoomQueue WithDrainTimeout ReplyMedia ReplyImage LongText 동시성 동시실행 순서 Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
         <h2 id="bot">Bot</h2>
         <div class="sig"><span>func Create(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">같은 시그니처의 arisa.NewBot</span></div>        <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
 if err != nil {
@@ -235,6 +235,7 @@ defer bot.Close()</code></pre>
             <tr><td><code>WithHandlerTimeout</code></td><td><code>10s</code></td><td>핸들러 제한 시간</td></tr>
             <tr><td><code>WithMaxConcurrent</code></td><td><code>64</code></td><td>동시에 도는 핸들러 고루틴 상한 (<code>n &lt;= 0</code>이면 무제한)</td></tr>
             <tr><td><code>WithPerRoomOrder</code></td><td><code>true</code></td><td>같은 방의 메시지·피드를 들어온 순서대로 하나씩 실행</td></tr>
+            <tr><td><code>WithMaxRoomQueue</code></td><td><code>256</code></td><td>방 하나가 대기시킬 수 있는 이벤트 수 상한 (<code>n &lt;= 0</code>이면 기본값)</td></tr>
             <tr><td><code>WithDrainTimeout</code></td><td><code>5s</code></td><td><code>Close()</code>가 실행 중 핸들러를 기다리는 시간 (<code>d &lt;= 0</code>이면 제한 없이)</td></tr>
           </tbody>
         </table>
@@ -279,18 +280,13 @@ bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code>
         <h3 id="bot-lifecycle">시작과 종료</h3>
         <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. <code>Use(mw)</code>로 핸들러 앞뒤에 미들웨어를 끼우고, 그 밖에 <code>Client()</code>, <code>GetAot(ctx)</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
 
-        <h3 id="bot-prefs">즐겨찾기·고정·키워드</h3>
-        <pre><code data-lang="go">favorites, err := bot.FavoriteChannels(ctx)    // favorite_items의 c_&lt;chatID&gt;
-pinned, err := bot.PinnedChannels(ctx)         // pinned_chatrooms (없으면 빈 슬라이스)
-keywords, err := bot.NotificationKeywords(ctx) // notificationKeyword, 쉼표로 나눔</code></pre>
-        <p><code>adb</code>로 <code>/data/data/com.kakao.talk/files/datastore/Feature_DataStore.pref.preferences_pb</code>를 읽어 외부 protobuf 의존성 없이 디코딩합니다. 방 목록은 즐겨찾기·고정 순서 그대로 <code>*Channel</code>로 돌려주고 봇에 묶습니다. <code>adb</code>가 없거나 기기가 붙어 있지 않으면 오류입니다.</p>
-
         <h3 id="bot-concurrency">동시성</h3>
-        <p>핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 <code>WithMaxConcurrent</code>(기본 64) 안에서 유지됩니다. 수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣고, 같은 방(<code>channelID</code>)은 큐에서 하나씩 꺼내 순서대로 실행하며 다른 방은 병렬로 돕니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다.</p>
+        <p>핸들러는 방별로 순서를 지키고, 전체 동시 실행 수는 <code>WithMaxConcurrent</code>(기본 64) 안에서 유지됩니다. 수신 루프는 이벤트마다 고루틴을 만들지 않고 방별 큐에 넣고, 같은 방(<code>channelID</code>)은 큐에서 하나씩 꺼내 순서대로 실행하며 다른 방은 병렬로 돕니다. 큐가 빈 방의 워커는 스스로 끝나므로 방마다 고루틴이 남지 않습니다. 방 하나의 큐가 <code>WithMaxRoomQueue</code>(기본 256)만큼 차면 수신 루프가 그 방에 자리가 날 때까지 기다리므로, 한 방에 몰린 이벤트가 메모리와 고루틴으로 무한정 쌓이지 않습니다. <code>WithPerRoomOrder(false)</code>도 동시 실행 슬롯을 먼저 잡은 뒤에 핸들러 고루틴을 만들어 폭주가 수신 루프에서 멈춥니다. 기다리던 수신 루프는 <code>ctx</code> 취소나 <code>Close()</code>에서 바로 풀리고, 방별 큐는 이벤트를 꺼낼 때 남은 양에 비해 배킹 배열이 크면 줄여서 복사합니다.</p>
         <p><code>Close()</code>는 <code>closed</code>를 닫고 이벤트 스트림을 끊은 뒤 실행 중인 핸들러가 끝날 때까지(기본 5초, <code>WithDrainTimeout</code>) 기다렸다가 gRPC 연결을 닫습니다. 핸들러에서 마지막 <code>Reply</code>까지 마칠 수 있습니다. 대기 시간을 직접 정하려면 <code>CloseContext(ctx)</code>, 제한 없이 기다리려면 <code>Wait()</code>를 쓰고, <code>Start(ctx)</code>도 반환 전에 같은 대기를 합니다.</p>
         <pre><code data-lang="go">bot, _ := mio.Create("127.0.0.1:3005",
     mio.WithMaxConcurrent(32),
     mio.WithPerRoomOrder(true),
+    mio.WithMaxRoomQueue(128),
     mio.WithDrainTimeout(3*time.Second),
 )</code></pre>
       </section>
@@ -377,7 +373,7 @@ log.Println(ch.LinkID)           // 오픈채팅방 링크 ID (일반방은 0)</
             <tr><td><code>Privilege</code>, <code>Report</code>, <code>Active</code></td><td>권한·신고 여부와 <code>open_chat_member.type</code>이 1000인지(나간 멤버는 <code>false</code>)</td></tr>
           </tbody>
         </table>
-        <p><code>Channel.LinkID</code>는 오픈채팅방의 <code>link_id</code>입니다. <code>GetAllChannels</code>·<code>GetChannel</code>·<code>FavoriteChannels</code>·<code>PinnedChannels</code>와 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 비어 있으면 <code>chat_rooms.link_id</code>를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.</p>
+        <p><code>Channel.LinkID</code>는 오픈채팅방의 <code>link_id</code>입니다. <code>GetAllChannels</code>·<code>GetChannel</code>과 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 비어 있으면 <code>chat_rooms.link_id</code>를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="마크다운 markdown richText ReplyMarkdown ReplyRawMarkdown RichText adb 굵게 기울임 취소선">
@@ -556,11 +552,12 @@ err := kl.Send(ctx, "내 채팅방", 12345, map[string]any{
 
       <section class="doc-sec" data-search data-keywords="미디어 media PrepareMedia MediaFile MediaSingle MediaMultiple 이미지 파일 전송">
         <h2 id="media">미디어</h2>
-        <pre><code data-lang="go">c.ReplyMedia("./image.png")                // 경로
-c.ReplyMedia("https://example.com/x.jpg") // URL
-c.ReplyMedia([]string{"a.png", "b.png"})  // 여러 개
-c.ReplyImageBytes("chart.png", png)</code></pre>
-        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>이고 <code>mio.MediaInput</code> 제약으로 받습니다. 1 MiB를 넘으면 나눠서 올립니다.</p>
+        <pre><code data-lang="go">c.ReplyMedia("./image.png")                 // 이 방
+c.ReplyMedia("https://example.com/x.jpg")  // URL
+c.ReplyMedia([]string{"a.png", "b.png"})   // 여러 개
+c.ReplyImage("./chart.png")                // 단일 이미지 모드
+bot.ReplyImage(ctx, int64(123456789), "./chart.png") // 핸들러 밖에서</code></pre>
+        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>이고 <code>mio.MediaInput</code> 제약으로 받습니다. 1 MiB를 넘으면 나눠서 올립니다. <code>Bot.ReplyMedia</code>·<code>Bot.ReplyImage</code>는 첫 인자가 방이고 <code>Channel.SendMedia</code>·<code>Channel.SendImage</code>로 그대로 넘깁니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Attachment ToJSON JSON 첨부 escape richText">
@@ -635,7 +632,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.29 · Apache-2.0</span>
+        <span>mio v0.1.30 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

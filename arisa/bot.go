@@ -149,6 +149,7 @@ type Bot struct {
 	maxConcurrent int
 	perRoomOrder  bool
 	drainTimeout  time.Duration
+	maxRoomQueue  int
 	sem           chan struct{}
 
 	client *Client
@@ -236,6 +237,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		maxConcurrent:  defaultMaxConcurrent,
 		perRoomOrder:   true,
 		drainTimeout:   defaultDrainTimeout,
+		maxRoomQueue:   defaultMaxRoomQueue,
 		cooldowns:      make(map[cooldownKey]time.Time),
 		seen:           make(map[int64]struct{}),
 		closed:         make(chan struct{}),
@@ -260,10 +262,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 func (b *Bot) Client() *Client { return b.client }
 
 func (b *Bot) GetChannel[T Target](ctx context.Context, target T) (*Channel, error) {
-	if b == nil {
-		return nil, ErrNoClient
-	}
-	return resolveChannel(orBackground(ctx), b.client, b, target)
+	return botChannel(ctx, b, target)
 }
 
 func (b *Bot) GetChannels[T Target](ctx context.Context, target T) ([]*Channel, error) {
