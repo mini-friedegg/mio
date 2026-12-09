@@ -144,7 +144,9 @@
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.26 adb">
         <h2 id="install">설치</h2>
         <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.18</code></pre>
-        <p>Go 1.26 이상, 실행 중인 arisa2가 필요합니다. adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
+        <p>Go 1.26 이상, 실행 중인 arisa2가 필요합니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
+        <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
+        <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="빠른 시작 예제 시작">

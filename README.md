@@ -10,7 +10,11 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 go get github.com/mini-friedegg/mio
 ```
 
-Go 1.26 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다.
+Go 1.26 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다. JSON은 `encoding/json/v2`를 쓰므로 빌드할 때 `GOEXPERIMENT=jsonv2`를 켭니다.
+
+```sh
+GOEXPERIMENT=jsonv2 go build ./...
+```
 
 ## 예제
 
