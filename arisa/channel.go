@@ -75,7 +75,7 @@ func (ch *Channel) IsTeamChat() bool {
 
 func (ch *Channel) IsGroupChat() bool { return ch.IsMultiChat() || ch.IsTeamChat() }
 
-func (ch *Channel) Send(ctx context.Context, text string, opts ...SendOption) error {
+func (ch *Channel) send(ctx context.Context, text string, opts ...SendOption) error {
 	if _, err := ch.requireClient(); err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func (ch *Channel) Send(ctx context.Context, text string, opts ...SendOption) er
 	})
 }
 
-func (ch *Channel) SendMedia[M MediaInput](ctx context.Context, input M, opts ...SendOption) error {
+func (ch *Channel) sendMedia[M MediaInput](ctx context.Context, input M, opts ...SendOption) error {
 	if _, err := ch.requireClient(); err != nil {
 		return err
 	}
@@ -109,12 +109,12 @@ func (ch *Channel) SendMedia[M MediaInput](ctx context.Context, input M, opts ..
 	})
 }
 
-func (ch *Channel) SendImage(ctx context.Context, source string, opts ...MediaOption) error {
+func (ch *Channel) sendImage(ctx context.Context, source string, opts ...MediaOption) error {
 	mf, err := prepareMedia(orBackground(ctx), source, opts...)
 	if err != nil {
 		return err
 	}
-	return ch.SendMedia(ctx, []MediaFile{mf}, WithMediaMode(MediaSingle))
+	return ch.sendMedia(ctx, []MediaFile{mf}, WithMediaMode(MediaSingle))
 }
 
 func (ch *Channel) MarkAsRead(ctx context.Context) error {

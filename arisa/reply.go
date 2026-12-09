@@ -32,7 +32,7 @@ func (b *Bot) ReplyMedia[T Target, M MediaInput](ctx context.Context, target T, 
 	if err != nil {
 		return err
 	}
-	return ch.SendMedia(ctx, input, opts...)
+	return ch.sendMedia(ctx, input, opts...)
 }
 
 func (b *Bot) ReplyImage[T Target](ctx context.Context, target T, source string, opts ...MediaOption) error {
@@ -40,7 +40,7 @@ func (b *Bot) ReplyImage[T Target](ctx context.Context, target T, source string,
 	if err != nil {
 		return err
 	}
-	return ch.SendImage(ctx, source, opts...)
+	return ch.sendImage(ctx, source, opts...)
 }
 
 func botChannelID[T Target](ctx context.Context, c *Client, b *Bot, cfg *sendConfig, target T) (int64, error) {

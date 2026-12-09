@@ -83,7 +83,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.30</span>
+    <span class="hero-chip">v0.1.31</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -150,7 +150,7 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.30</code></pre>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.31</code></pre>
         <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운·위치·미니이모티콘·프로필·연락처 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>·<code>ReplyLocation</code>·<code>ReplyMiniEmoji</code>·<code>ReplyProfile</code>·<code>ReplyContact</code>)에만 필요합니다.</p>
@@ -211,7 +211,7 @@ func main() {
 defer cancel()
 
 bot.Reply(ctx, "내 채팅방", "안녕")
-ch.Send(ctx, "안녕")
+ch.MarkAsRead(ctx)
 c.Reply("이 방에", mio.WithThread(threadID))
 c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ch.GetRecentChats(ctx, mio.WithCount(10))</code></pre>
@@ -270,9 +270,7 @@ bot.Command("핑", func(c *mio.ChatContext) error {
 if err != nil {
     log.Fatal(err) // errors.Is(err, mio.ErrChannelNotFound)로 판별
 }
-ch.Send(ctx, "안녕하세요")
-
-bot.Reply(ctx, "내 채팅방", "안녕하세요") // 핸들러 밖에서도
+bot.Reply(ctx, ch.ID, "안녕하세요") // 핸들러 밖에서도
 bot.Reply(ctx, int64(123456789), "안녕하세요")
 bot.Reply(ctx, "내 채팅방", "스레드로", mio.WithThread(threadID))</code></pre>
         <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels(ctx, 이름)</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels(ctx)</code>입니다. 스레드·받는 방은 <code>WithThread</code>·<code>WithTarget</code> 옵션으로 넘깁니다.</p>
@@ -339,7 +337,7 @@ prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
 }</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage SendKakaoLink WithThread WithTarget WithCount WithLimit MarkAsRead Enter ENTER_CHAT_ROOM SplashActivity chatRoomId adb EnterChannel GetMembers GetMemberIDs Member 오픈채팅 일반방 팀채팅 link_id profile_link_id GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
+      <section class="doc-sec" data-search data-keywords="Channel SendKakaoLink WithThread WithTarget WithCount WithLimit MarkAsRead Enter ENTER_CHAT_ROOM SplashActivity chatRoomId adb EnterChannel GetMembers GetMemberIDs Member 오픈채팅 일반방 팀채팅 link_id profile_link_id GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
         <h2 id="channel">Channel</h2>
         <p>방 하나입니다. <code>Bot.GetChannel</code>·<code>Bot.GetChannels</code>·<code>Bot.GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
         <pre><code data-lang="go">ch, err := bot.GetChannel(ctx, 123456789)
@@ -347,12 +345,12 @@ if err != nil {
     log.Fatal(err)
 }
 
-ch.Send(ctx, "텍스트")
+bot.Reply(ctx, ch.ID, "텍스트")
 ch.MarkAsRead(ctx)
 
 recent, _ := ch.GetRecentChats(ctx, mio.WithCount(10))
 backlog, _ := ch.GetChatLog(ctx, 0, mio.WithLimit(50)) // sinceID 이후 50개</code></pre>
-        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다.</p>        <p><code>Enter(ctx)</code>는 그 방을 카톡 앱으로 엽니다. <code>adb</code>로 <code>ENTER_CHAT_ROOM</code> 인텐트(<code>SplashActivity</code>, <code>chatRoomId</code>)를 보내고, <code>adb</code>가 없거나 인텐트가 실패하면 <code>arisa2</code>의 <code>EnterChannel</code>(구버전 경로)로 넘어갑니다.</p>
+        <p>종류는 <code>IsDirectChat</code>·<code>IsMultiChat</code>·<code>IsTeamChat</code>·<code>IsOpenChat</code>·<code>IsGroupChat</code>, 멤버는 <code>GetMembers</code>·<code>GetMemberIDs</code>, 방 정보는 <code>GetInfo</code>입니다. v0.1.31부터 전송은 <code>Bot.Reply*</code>·<code>ChatContext.Reply*</code>로 모였고, <code>Channel</code>에서 보내는 것은 <code>SendKakaoLink</code>뿐입니다.</p>        <p><code>Enter(ctx)</code>는 그 방을 카톡 앱으로 엽니다. <code>adb</code>로 <code>ENTER_CHAT_ROOM</code> 인텐트(<code>SplashActivity</code>, <code>chatRoomId</code>)를 보내고, <code>adb</code>가 없거나 인텐트가 실패하면 <code>arisa2</code>의 <code>EnterChannel</code>(구버전 경로)로 넘어갑니다.</p>
 
         <h3 id="channel-members">멤버</h3>
         <pre><code data-lang="go">members, err := ch.GetMembers(ctx)
@@ -557,7 +555,7 @@ c.ReplyMedia("https://example.com/x.jpg")  // URL
 c.ReplyMedia([]string{"a.png", "b.png"})   // 여러 개
 c.ReplyImage("./chart.png")                // 단일 이미지 모드
 bot.ReplyImage(ctx, int64(123456789), "./chart.png") // 핸들러 밖에서</code></pre>
-        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>이고 <code>mio.MediaInput</code> 제약으로 받습니다. 1 MiB를 넘으면 나눠서 올립니다. <code>Bot.ReplyMedia</code>·<code>Bot.ReplyImage</code>는 첫 인자가 방이고 <code>Channel.SendMedia</code>·<code>Channel.SendImage</code>로 그대로 넘깁니다.</p>
+        <p>입력은 로컬 경로, <code>http(s)</code> URL, <code>[]byte</code>, <code>MediaFile</code>이고 <code>mio.MediaInput</code> 제약으로 받습니다. 1 MiB를 넘으면 나눠서 올립니다. <code>Bot.ReplyMedia</code>·<code>Bot.ReplyImage</code>는 첫 인자가 방이고, 핸들러 안에서는 <code>c.ReplyMedia</code>·<code>c.ReplyImage</code>로 지금 방에 보냅니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Attachment ToJSON JSON 첨부 escape richText">
@@ -632,7 +630,7 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.30 · Apache-2.0</span>
+        <span>mio v0.1.31 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

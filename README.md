@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v0.1.30
+현재 버전: v0.1.31
 
 ## 설치
 
@@ -63,7 +63,7 @@ ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
 
 bot.Reply(ctx, "내 채팅방", "안녕")
-ch.Send(ctx, "안녕")
+ch.MarkAsRead(ctx)
 c.Reply("이 방에", mio.WithThread(threadID))
 c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ch.GetRecentChats(ctx, mio.WithCount(10))
@@ -130,7 +130,7 @@ c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 
 ### Channel
 
-- `Send(ctx, text, 옵션...)`, `SendMedia(ctx, input, 옵션...)`, `SendImage(ctx, source, 미디어 옵션...)`, `SendKakaoLink(ctx, appKey, origin, templateID, args, 옵션...)`
+- v0.1.31부터 전송은 `Bot.Reply*`·`ChatContext.Reply*`로 모였고, `Channel`에서 보내는 것은 `SendKakaoLink(ctx, appKey, origin, templateID, args, 옵션...)`뿐입니다.
 - `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`
 - 방 종류는 `IsDirectChat()`·`IsMultiChat()`·`IsOpenChat()`·`IsTeamChat()`·`IsGroupChat()`처럼 `ctx` 없이 필드로 판별합니다.
 - `Enter(ctx)`는 그 방을 카톡 앱으로 엽니다. `adb`로 `ENTER_CHAT_ROOM` 인텐트(`SplashActivity`, `chatRoomId`)를 보내고, `adb`가 없거나 인텐트가 실패하면 `arisa2`의 `EnterChannel`(구버전 경로)로 넘어갑니다.
