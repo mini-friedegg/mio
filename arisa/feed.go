@@ -152,7 +152,11 @@ func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, e
 }
 
 func callFeedHandler[H ~func(*T) error, T any](b *Bot, event string, h H, ev *T) (err error) {
-	defer b.recoverFeedPanic(event+" handler", feedChannelID(ev))
+	defer func() {
+		if r := recover(); r != nil {
+			err = b.reportPanic(event+" handler", r, nil, feedChannelID(ev))
+		}
+	}()
 	return h(ev)
 }
 
@@ -391,6 +395,7 @@ func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) 
 	if err != nil {
 		return false, false, err
 	}
+	var decodeErr error
 	for _, row := range rows {
 		ciphertext, _ := row["message"].(string)
 		if ciphertext == "" {
@@ -398,17 +403,20 @@ func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) 
 		}
 		authorID := toInt64(row["user_id"])
 		if authorID == 0 {
-			authorID = userID
+			continue
 		}
 		plain, err := decryptChatLog(ctx, c, ciphertext, row["v"], authorID)
 		if err != nil {
-			return false, false, err
+			if decodeErr == nil {
+				decodeErr = err
+			}
+			continue
 		}
 		if kicked, found = leaveKickFromPayload(plain, userID); found {
 			return kicked, true, nil
 		}
 	}
-	return false, false, nil
+	return false, false, decodeErr
 }
 
 func leaveKickFromPayload(plain string, userID int64) (kicked bool, found bool) {

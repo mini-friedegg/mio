@@ -319,15 +319,15 @@ func (c *ChatContext) GetThreadChats(opts ...CallOption) ([]*ChatContext, error)
 
 func (c *ChatContext) GetPrevChat(opts ...CallOption) (*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return c.adjacentChat(&cfg, "id < ?", "DESC")
+	return c.adjacentChat(&cfg, "<", "DESC")
 }
 
 func (c *ChatContext) GetNextChat(opts ...CallOption) (*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return c.adjacentChat(&cfg, "id > ?", "ASC")
+	return c.adjacentChat(&cfg, ">", "ASC")
 }
 
-func (c *ChatContext) adjacentChat(cfg *callConfig, where, order string) (*ChatContext, error) {
+func (c *ChatContext) adjacentChat(cfg *callConfig, op, order string) (*ChatContext, error) {
 	if c == nil || c.client == nil {
 		return nil, ErrNoClient
 	}
@@ -336,8 +336,8 @@ func (c *ChatContext) adjacentChat(cfg *callConfig, where, order string) (*ChatC
 	}
 	ctx := cfg.context(c.Context())
 	rows, err := c.client.RawQuery(ctx,
-		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND %s ORDER BY id %s LIMIT 1 OFFSET ?", where, order),
-		c.Channel.ID, c.ID, cfg.chatCount(1)-1,
+		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND _id %s (SELECT _id FROM chat_logs WHERE chat_id = ? AND id = ?) ORDER BY _id %s LIMIT 1 OFFSET ?", op, order),
+		c.Channel.ID, c.Channel.ID, c.ID, cfg.chatCount(1)-1,
 	)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -353,14 +353,16 @@ func (c *ChatContext) adjacentChat(cfg *callConfig, where, order string) (*ChatC
 	return newChatContext(ctx, c.client, c.bot, ev), nil
 }
 
-func (c *ChatContext) IsNormal() bool     { return c.Type == 1 }
-func (c *ChatContext) IsPhoto() bool      { return c.Type == 2 }
-func (c *ChatContext) IsVideo() bool      { return c.Type == 3 }
-func (c *ChatContext) IsAudio() bool      { return c.Type == 5 }
-func (c *ChatContext) IsFile() bool       { return c.Type == 18 }
-func (c *ChatContext) IsReply() bool      { return c.Type == 26 }
-func (c *ChatContext) IsMultiPhoto() bool { return c.Type == 27 }
-func (c *ChatContext) IsEmoticon() bool   { return c.Type == 12 || c.Type == 20 || c.Type == 25 }
+func (c *ChatContext) IsNormal() bool     { return c != nil && c.Type == 1 }
+func (c *ChatContext) IsPhoto() bool      { return c != nil && c.Type == 2 }
+func (c *ChatContext) IsVideo() bool      { return c != nil && c.Type == 3 }
+func (c *ChatContext) IsAudio() bool      { return c != nil && c.Type == 5 }
+func (c *ChatContext) IsFile() bool       { return c != nil && c.Type == 18 }
+func (c *ChatContext) IsReply() bool      { return c != nil && c.Type == 26 }
+func (c *ChatContext) IsMultiPhoto() bool { return c != nil && c.Type == 27 }
+func (c *ChatContext) IsEmoticon() bool {
+	return c != nil && (c.Type == 12 || c.Type == 20 || c.Type == 25)
+}
 
 func (c *ChatContext) IsMention() bool {
 	if c == nil || c.Raw == nil {
@@ -425,7 +427,10 @@ func queryIDs(ctx context.Context, c *Client, sql string, args ...any) ([]int64,
 func chatsByIDs(ctx context.Context, c *Client, b *Bot, channelID int64, ids []int64) ([]*ChatContext, error) {
 	msgs, err := c.GetMessages(ctx, channelID, ids)
 	if err != nil {
-		return nil, err
+		msgs, err = c.getMessagesOneByOne(ctx, channelID, ids)
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := make([]*ChatContext, 0, len(msgs))
 	for _, m := range msgs {
@@ -441,13 +446,15 @@ func watermarkMembers(ctx context.Context, c *Client, channelID, targetID int64,
 	}
 	memberIDs := parseJSONInt64Array(rows[0]["active_member_ids"])
 	watermarks := parseJSONInt64Array(rows[0]["watermarks"])
+	if len(memberIDs) != len(watermarks) {
+		return nil, nil
+	}
 	var matched []int64
 	for i, id := range memberIDs {
-		var wm int64
-		if i < len(watermarks) {
-			wm = watermarks[i]
+		if id == 0 {
+			continue
 		}
-		if (wm >= targetID) == wantRead {
+		if (watermarks[i] >= targetID) == wantRead {
 			matched = append(matched, id)
 		}
 	}
@@ -464,9 +471,7 @@ func parseJSONInt64Array(v any) []int64 {
 	case []any:
 		out := make([]int64, 0, len(value))
 		for _, item := range value {
-			if id := toInt64(item); id != 0 {
-				out = append(out, id)
-			}
+			out = append(out, toInt64(item))
 		}
 		return out
 	case string:
@@ -495,9 +500,7 @@ func parseInt64Array(value string) []int64 {
 			}
 			return decoded
 		}
-		if id != 0 {
-			out = append(out, id)
-		}
+		out = append(out, id)
 	}
 	return out
 }

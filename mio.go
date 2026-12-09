@@ -38,6 +38,7 @@ type (
 	PanicFunc      = arisa.PanicFunc
 	PanicHandler   = arisa.PanicHandler
 	PanicInfo      = arisa.PanicInfo
+	PanicError     = arisa.PanicError
 	MediaFile      = arisa.MediaFile
 	MediaMode      = arisa.MediaMode
 	MediaOption    = arisa.MediaOption
@@ -84,6 +85,15 @@ type (
 const (
 	MediaSingle   = arisa.MediaSingle
 	MediaMultiple = arisa.MediaMultiple
+
+	MessageTypeText    = arisa.MessageTypeText
+	MessageTypeImage   = arisa.MessageTypeImage
+	MessageTypeVideo   = arisa.MessageTypeVideo
+	MessageTypeAudio   = arisa.MessageTypeAudio
+	MessageTypeFile    = arisa.MessageTypeFile
+	MessageTypeReply   = arisa.MessageTypeReply
+	MessageTypeFeed    = arisa.MessageTypeFeed
+	MessageTypeFeedOld = arisa.MessageTypeFeedOld
 
 	KakaoLinkSearchAll       = arisa.KakaoLinkSearchAll
 	KakaoLinkSearchFriends   = arisa.KakaoLinkSearchFriends
@@ -218,4 +228,16 @@ func WithMediaName(name string) MediaOption {
 
 func WithMediaMIME(mimeType string) MediaOption {
 	return arisa.WithMediaMIME(mimeType)
+}
+
+func WithKakaoLinkSearchExact(exact bool) KakaoLinkSendOption {
+	return arisa.WithKakaoLinkSearchExact(exact)
+}
+
+func WithKakaoLinkSearchFrom(from KakaoLinkSearchFrom) KakaoLinkSendOption {
+	return arisa.WithKakaoLinkSearchFrom(from)
+}
+
+func WithKakaoLinkSearchRoomType(roomType KakaoLinkSearchRoomType) KakaoLinkSendOption {
+	return arisa.WithKakaoLinkSearchRoomType(roomType)
 }

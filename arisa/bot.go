@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	jsonv2 "encoding/json/v2"
 )
 
 type Handler func(ctx *ChatContext) error
@@ -172,11 +170,12 @@ type Bot struct {
 
 	regMu sync.RWMutex
 
-	mu        sync.Mutex
-	cooldowns map[cooldownKey]time.Time
-	seen      map[int64]struct{}
-	seenOrder []int64
-	watermark int64
+	mu            sync.Mutex
+	cooldowns     map[cooldownKey]time.Time
+	cooldownCalls uint64
+	seen          map[int64]struct{}
+	seenOrder     []int64
+	watermark     int64
 
 	roomsMu sync.Mutex
 	rooms   map[int64]*roomQueue
@@ -215,6 +214,12 @@ type cooldownKey struct {
 	userID    int64
 	trigger   string
 }
+
+const (
+	cooldownLimit      = 4096
+	cooldownSweepEvery = 256
+	cooldownRetention  = 24 * time.Hour
+)
 
 func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 	if addr == "" {
@@ -349,6 +354,9 @@ func resolveChannels[T Target](ctx context.Context, c *Client, b *Bot, target T)
 	if err != nil {
 		return nil, err
 	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
+	}
 	return channelsByIDs(ctx, c, b, ids), nil
 }
 
@@ -426,106 +434,47 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 }
 
 func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64, error) {
-	openNames := map[int64]string{}
-	if rows, err := c.RawQuery(ctx, "SELECT id, name FROM db2.open_link"); err == nil {
-		for _, row := range rows {
-			if id := rowInt64(row, "id"); id != 0 {
-				openNames[id] = strings.TrimSpace(rowString(row, "name"))
-			}
-		}
-	}
-
-	rooms, err := c.RawQuery(ctx, "SELECT id, type, meta, link_id, active_member_ids, v FROM chat_rooms")
+	rooms, err := c.chatRoomRows(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	directIDs := make(map[int64][]int64, len(rooms))
-	var displayIDs []int64
-	displaySeen := make(map[int64]struct{}, len(rooms))
+	var linkIDs, displayIDs []int64
+	linkSeen := make(map[int64]struct{}, len(rooms))
+	displaySeen := make(map[int64]struct{}, len(rooms)*2)
 	for _, row := range rooms {
-		if rowString(row, "type") != "DirectChat" {
-			continue
-		}
-		id := rowInt64(row, "id")
-		if id == 0 {
-			continue
-		}
-		uids := displayUserIDs(jsonObject(decodeJSONValue(rowString(row, "v"))))
-		directIDs[id] = uids
-		for _, uid := range uids {
-			if _, ok := displaySeen[uid]; ok {
-				continue
+		if id := rowInt64(row, "link_id"); id != 0 {
+			if _, ok := linkSeen[id]; !ok {
+				linkSeen[id] = struct{}{}
+				linkIDs = append(linkIDs, id)
 			}
-			displaySeen[uid] = struct{}{}
-			displayIDs = append(displayIDs, uid)
+		}
+		for _, id := range displayUserIDs(jsonObject(decodeJSONValue(rowString(row, "v")))) {
+			if _, ok := displaySeen[id]; !ok {
+				displaySeen[id] = struct{}{}
+				displayIDs = append(displayIDs, id)
+			}
 		}
 	}
+
+	openNames := c.openLinkNames(ctx, linkIDs)
 	nicknames := c.userNicknames(ctx, displayIDs)
-	directNames := make(map[int64][]string, len(directIDs))
-	for id, uids := range directIDs {
-		names := make([]string, 0, len(uids))
-		for _, uid := range uids {
-			if n := strings.TrimSpace(nicknames[uid]); n != "" {
-				names = append(names, n)
-			}
-		}
-		directNames[id] = names
-	}
+	wantedID, _ := strconv.ParseInt(name, 10, 64)
 
-	var ids []int64
-	seen := make(map[int64]struct{}, len(rooms))
-	add := func(id int64) {
-		if id == 0 {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-
+	ids := make([]int64, 0, 1)
+	seen := make(map[int64]struct{}, 1)
 	for _, row := range rooms {
-		id := rowInt64(row, "id")
-		if id == 0 {
+		ch := c.channelFromRow(row, openNames, nicknames)
+		if ch.ID == 0 || (ch.Name != name && ch.ID != wantedID) {
 			continue
 		}
-		switch {
-		case openNames[rowInt64(row, "link_id")] == name:
-			add(id)
-		case metaHasName(rowString(row, "meta"), name):
-			add(id)
-		case hasMemberName(directNames[id], name):
-			add(id)
+		if _, ok := seen[ch.ID]; ok {
+			continue
 		}
+		seen[ch.ID] = struct{}{}
+		ids = append(ids, ch.ID)
 	}
 	return ids, nil
-}
-
-func metaHasName(raw, name string) bool {
-	var items []struct {
-		Type    int    `json:"type"`
-		Content string `json:"content"`
-	}
-	if raw == "" || jsonv2.Unmarshal([]byte(raw), &items, jsonUnmarshalOptions) != nil {
-		return false
-	}
-	for _, item := range items {
-		if item.Type == 3 && strings.TrimSpace(item.Content) == name {
-			return true
-		}
-	}
-	return false
-}
-
-func hasMemberName(names []string, name string) bool {
-	for _, n := range names {
-		if n == name {
-			return true
-		}
-	}
-	return false
 }
 
 func rowInt64(row map[string]any, key string) int64 {
@@ -838,6 +787,7 @@ func (b *Bot) Start(ctx context.Context) error {
 	}
 	defer b.waitHandlers()
 
+	watermarked := false
 	for ctx.Err() == nil && !b.stopped() {
 		if err := b.client.HealthCheck(ctx); err != nil {
 			if ctx.Err() != nil || b.stopped() {
@@ -850,7 +800,10 @@ func (b *Bot) Start(ctx context.Context) error {
 			continue
 		}
 
-		b.refreshWatermark(ctx)
+		if !watermarked {
+			b.refreshWatermark(ctx)
+			watermarked = true
+		}
 		b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermarkValue())
 
 		if err := b.consume(ctx); err != nil && !errors.Is(err, io.EOF) {
@@ -960,29 +913,27 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 }
 
 func (b *Bot) recoverPanic(where string, chat *ChatContext) {
-	r := recover()
-	if r == nil {
-		return
+	if r := recover(); r != nil {
+		b.reportPanic(where, r, chat, 0)
 	}
-	b.reportPanic(where, r, chat, 0)
 }
 
 func (b *Bot) recoverFeedPanic(where string, channelID int64) {
-	r := recover()
-	if r == nil {
-		return
+	if r := recover(); r != nil {
+		b.reportPanic(where, r, nil, channelID)
 	}
-	b.reportPanic(where, r, nil, channelID)
 }
 
-func (b *Bot) reportPanic(where string, value any, chat *ChatContext, channelID int64) {
+func (b *Bot) reportPanic(where string, value any, chat *ChatContext, channelID int64) *PanicError {
 	info := &PanicInfo{Where: where, Value: value, Stack: debug.Stack(), Chat: chat, ChannelID: channelID}
 	if chat != nil {
 		info.ChannelID = chat.ChannelID()
 		info.MessageID = chat.ID
 	}
+	err := &PanicError{Where: where, Value: value, Stack: info.Stack}
 	b.logf("[go-arisa] panic in %s%s: %v\n%s", where, panicScope(info), value, info.Stack)
 	b.notifyPanic(info)
+	return err
 }
 
 func chatLabel(c *ChatContext) string {
@@ -1023,7 +974,11 @@ func (b *Bot) runPanicHandler(h PanicHandler, info *PanicInfo) {
 }
 
 func (b *Bot) runHandler(h Handler, c *ChatContext) (err error) {
-	defer b.recoverPanic("chat handler", c)
+	defer func() {
+		if r := recover(); r != nil {
+			err = b.reportPanic("chat handler", r, c, 0)
+		}
+	}()
 	return h(c)
 }
 
@@ -1079,6 +1034,9 @@ func (b *Bot) compose(state *botState) Handler {
 	core := func(c *ChatContext) error {
 		for _, h := range state.chatHandlers {
 			if err := b.runHandler(h, c); err != nil {
+				if isPanicError(err) {
+					return err
+				}
 				b.logf("[go-arisa] chat handler error: %v", err)
 			}
 		}
@@ -1125,15 +1083,32 @@ func (b *Bot) allowCooldown(c *ChatContext, cmd *command) bool {
 	if last, ok := b.cooldowns[key]; ok && now.Sub(last) < cmd.cooldown {
 		return false
 	}
-	if len(b.cooldowns) > 1024 {
-		for k, last := range b.cooldowns {
-			if now.Sub(last) > 24*time.Hour {
-				delete(b.cooldowns, k)
-			}
-		}
+	b.cooldownCalls++
+	if b.cooldownCalls%cooldownSweepEvery == 0 || len(b.cooldowns) >= cooldownLimit {
+		b.pruneCooldowns(now, cmd.cooldown)
 	}
 	b.cooldowns[key] = now
 	return true
+}
+
+func (b *Bot) pruneCooldowns(now time.Time, longest time.Duration) {
+	retention := max(cooldownRetention, longest)
+	for k, last := range b.cooldowns {
+		if now.Sub(last) >= retention {
+			delete(b.cooldowns, k)
+		}
+	}
+	if len(b.cooldowns) < cooldownLimit {
+		return
+	}
+	keys := make([]cooldownKey, 0, len(b.cooldowns))
+	for k := range b.cooldowns {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(x, y cooldownKey) int { return b.cooldowns[x].Compare(b.cooldowns[y]) })
+	for _, k := range keys[:len(keys)/2] {
+		delete(b.cooldowns, k)
+	}
 }
 
 func (b *Bot) markSeen(id int64) bool {

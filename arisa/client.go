@@ -10,8 +10,10 @@ import (
 	jsonv2 "encoding/json/v2"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	arisav1 "github.com/mini-friedegg/mio/gen/arisa/v1"
@@ -390,6 +392,39 @@ func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []
 	return out, nil
 }
 
+func (c *Client) getMessagesOneByOne(ctx context.Context, channelID int64, messageIDs []int64) ([]*MessageEvent, error) {
+	out := make([]*MessageEvent, 0, len(messageIDs))
+	var firstErr error
+	for _, id := range messageIDs {
+		m, err := c.GetMessage(ctx, channelID, id)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if isTransportError(err) {
+				break
+			}
+			continue
+		}
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+func isTransportError(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.ResourceExhausted:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) GetChannelMembers(ctx context.Context, channelID int64) (*ChannelMembers, error) {
 	if !c.ready() {
 		return nil, ErrNoClient
@@ -494,9 +529,19 @@ func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) 
 		return nil, ErrNoClient
 	}
 
-	rows, err := c.RawQuery(ctx,
-		`SELECT user_id FROM chat_logs WHERE v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`,
+	const botQuery = `SELECT user_id FROM chat_logs WHERE v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`
+	var (
+		rows []map[string]any
+		err  error
 	)
+	if len(channelID) > 0 && channelID[0] != 0 {
+		rows, err = c.RawQuery(ctx, `SELECT user_id FROM chat_logs WHERE chat_id = ? AND v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`, channelID[0])
+		if err == nil && len(rows) == 0 {
+			rows, err = c.RawQuery(ctx, botQuery)
+		}
+	} else {
+		rows, err = c.RawQuery(ctx, botQuery)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get bot: %w", err)
 	}

@@ -1,6 +1,9 @@
 package arisa
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	ErrNoClient         = errors.New("arisa: client is not initialized")
@@ -11,3 +14,21 @@ var (
 	ErrEmptyTarget      = errors.New("arisa: channel target is empty")
 	ErrChannelNotFound  = errors.New("arisa: channel not found")
 )
+
+type PanicError struct {
+	Where string
+	Value any
+	Stack []byte
+}
+
+func (e *PanicError) Error() string {
+	if e == nil {
+		return "arisa: panic"
+	}
+	return fmt.Sprintf("arisa: panic in %s: %v", e.Where, e.Value)
+}
+
+func isPanicError(err error) bool {
+	var target *PanicError
+	return errors.As(err, &target)
+}

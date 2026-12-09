@@ -153,6 +153,27 @@ _ = ch
 - `ErrChannelNotFound` — 그 이름의 방이 없음
 - `ErrKakaoLinkNotInitialized`·`ErrKakaoLinkLogin`·`ErrKakaoLink2FA`·`ErrKakaoLinkReceiverNotFound`·`ErrKakaoLinkSend`
 
+`GetChannel`과 `GetChannels` 모두 찾지 못하면 `ErrChannelNotFound`를 감싼 오류를 돌려줍니다.
+
+### KakaoLink
+
+`bot.KakaoLink(appKey, origin)`로 만들고 `Init()` 뒤 `Send(수신자, templateID, args, 옵션...)`로 보냅니다. `Channel.SendKakaoLink`는 방 이름을 수신자로 써서 두 단계를 한 번에 합니다. 수신자는 기본이 완전 일치입니다.
+
+```go
+err := kl.Send("내 채팅방", 12345, args,
+	mio.WithKakaoLinkSearchFrom(mio.KakaoLinkSearchChatRooms),
+	mio.WithKakaoLinkSearchRoomType(mio.KakaoLinkRoomMultiChat),
+)
+```
+
+- `WithKakaoLinkSearchExact(bool)` — 이름 완전 일치 (기본 `true`)
+- `WithKakaoLinkSearchFrom(from)` — `KakaoLinkSearchAll`·`KakaoLinkSearchFriends`·`KakaoLinkSearchChatRooms`
+- `WithKakaoLinkSearchRoomType(roomType)` — `KakaoLinkRoomAll`·`KakaoLinkRoomOpenMultiChat`·`KakaoLinkRoomMultiChat`·`KakaoLinkRoomDirectChat`
+
+### 상수
+
+`DefaultAddr`는 `"127.0.0.1:3005"`입니다. 메시지 종류는 `MessageTypeText`(1), `MessageTypeImage`(2), `MessageTypeVideo`(3), `MessageTypeAudio`(5), `MessageTypeFile`(18), `MessageTypeReply`(26), `MessageTypeFeed`(71), `MessageTypeFeedOld`(78)입니다.
+
 ### 마크다운
 
 `ReplyMarkdown`은 마크다운을 파싱해 굵게·기울임·취소선을 `attachment.richText`로 보냅니다. 이미 만든 서식 범위는 `ReplyRawMarkdown`으로 그대로 싣습니다.
@@ -185,6 +206,19 @@ bot.OnPanic(func(info *mio.PanicInfo) {
 ```
 
 `PanicInfo`는 `Where`(패닉이 난 곳: `"chat handler"`, `"message handler"` 등), `Value`(recover() 값), `Stack`(`debug.Stack()`), `Chat`(패닉이 난 채팅의 `*ChatContext`, 피드 핸들러면 `nil`), `ChannelID`·`MessageID`(그 방과 메시지)입니다. 로그에도 `panic in chat handler (channel 465883954619222, message 11707)`처럼 방과 메시지가 함께 남습니다. 패닉 핸들러가 error를 돌려주면 로그로 남기고, 핸들러 자신이 panic해도 봇은 죽지 않습니다.
+
+패닉은 `error`로도 돌아옵니다. 핸들러가 panic하면 그 자리에서 `*mio.PanicError`가 되어 미들웨어의 `next(c)`로 전달되고, 같은 체인에 남은 핸들러는 실행되지 않습니다. `OnPanic`은 그 패닉에 대해 한 번만 불립니다. `PanicError`는 `Where`·`Value`·`Stack`을 가지고 `errors.As`로 꺼냅니다.
+
+```go
+bot.Use(func(c *mio.ChatContext, next mio.Handler) error {
+	err := next(c)
+	var pe *mio.PanicError
+	if errors.As(err, &pe) {
+		log.Printf("패닉(%s): %v", pe.Where, pe.Value)
+	}
+	return err
+})
+```
 
 ### 동시성
 

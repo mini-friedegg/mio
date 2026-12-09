@@ -485,7 +485,10 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 	if err := jsonv2.Unmarshal(data, &poll, jsonUnmarshalOptions); err != nil {
 		return "", fmt.Errorf("%w: decode poll response: %w", ErrKakaoLink2FA, err)
 	}
-	if poll.Status != nil && *poll.Status != 0 {
+	if poll.Status == nil {
+		return "", fmt.Errorf("%w: poll status missing", ErrKakaoLink2FA)
+	}
+	if *poll.Status != 0 {
 		return "", fmt.Errorf("%w: poll status %d", ErrKakaoLink2FA, *poll.Status)
 	}
 	return continueURL, nil

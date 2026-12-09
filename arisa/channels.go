@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,7 +74,7 @@ func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 
 func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 	var out []map[string]any
-	var lastID int64
+	lastID := int64(math.MinInt64)
 	for {
 		sql := fmt.Sprintf(
 			"SELECT id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint FROM chat_rooms WHERE id > ? ORDER BY id ASC LIMIT %d",

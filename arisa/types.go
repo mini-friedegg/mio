@@ -17,6 +17,9 @@ import (
 const (
 	MessageTypeText    int32 = 1
 	MessageTypeImage   int32 = 2
+	MessageTypeVideo   int32 = 3
+	MessageTypeAudio   int32 = 5
+	MessageTypeFile    int32 = 18
 	MessageTypeReply   int32 = 26
 	MessageTypeFeed    int32 = 71
 	MessageTypeFeedOld int32 = 78
@@ -209,15 +212,12 @@ func (m *MessageEvent) SourceID() int64 {
 	if m == nil {
 		return 0
 	}
-	if m.ThreadID != 0 {
-		return m.ThreadID
-	}
 	for _, key := range []string{"src_logId", "src_logid", "srcLogId"} {
 		if id := toInt64(m.Attachment[key]); id != 0 {
 			return id
 		}
 	}
-	return 0
+	return m.ThreadID
 }
 
 func (m *MessageEvent) AttachmentString(key string) string {
