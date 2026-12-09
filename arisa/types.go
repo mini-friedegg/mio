@@ -320,6 +320,56 @@ func (m *MessageEvent) Mentions() []MentionAttachment {
 	return out.Mentions
 }
 
+// MentionIDs는 attachment의 mentions 배열에서 user_id를 중되 없이 뽑는다.
+func (m *MessageEvent) MentionIDs() []int64 {
+	if m == nil || len(m.Attachment) == 0 {
+		return nil
+	}
+	var payload struct {
+		Mentions []struct {
+			UserID JSONNumber `json:"user_id"`
+		} `json:"mentions"`
+	}
+	if !m.attachmentInto(&payload) {
+		return nil
+	}
+	var ids []int64
+	seen := make(map[int64]bool, len(payload.Mentions))
+	for _, mention := range payload.Mentions {
+		id := toInt64(mention.UserID)
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// IsMention은 attachment에 멘션이나 전체 멘션이 붙어 있으면 true다.
+func (m *MessageEvent) IsMention() bool {
+	if m == nil || len(m.Attachment) == 0 {
+		return false
+	}
+	if attachmentBool(m.Attachment["all_mention"]) || attachmentBool(m.Attachment["allMention"]) {
+		return true
+	}
+	return len(m.MentionIDs()) > 0
+}
+
+func attachmentBool(v any) bool {
+	switch value := v.(type) {
+	case bool:
+		return value
+	case string:
+		return value == "true" || value == "1"
+	case JSONNumber:
+		n, err := value.Int64()
+		return err == nil && n != 0
+	}
+	return false
+}
+
 type FeedEvent struct {
 	Channel *Channel
 	Author  *User

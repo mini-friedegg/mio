@@ -242,7 +242,7 @@ bot.ReplyToID(123456789, "안녕하세요")</code></pre>
         </table>
 
         <h3 id="chat-type">종류</h3>
-        <p><code>IsNormal</code>·<code>IsPhoto</code>·<code>IsVideo</code>·<code>IsAudio</code>·<code>IsFile</code>·<code>IsReply</code>·<code>IsMultiPhoto</code>·<code>IsEmoticon</code>으로 확인합니다.</p>
+        <p><code>IsNormal</code>·<code>IsPhoto</code>·<code>IsVideo</code>·<code>IsAudio</code>·<code>IsFile</code>·<code>IsReply</code>·<code>IsMultiPhoto</code>·<code>IsEmoticon</code>으로 확인합니다. 멘션은 <code>IsMention</code>이고, 전체 멘션도 <code>true</code>입니다.</p>
 
         <h3 id="chat-reply">응답</h3>
         <pre><code data-lang="go">c.Reply("텍스트")                 // 이 방
@@ -256,6 +256,12 @@ c.ReplyMedia("./image.png")        // 이미지·파일</code></pre>
 }
 prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
         <p><code>GetThreadChats</code>, <code>GetReadMembers</code>, <code>GetUnreadMembers</code>, <code>GetProfileImageURL</code>도 있습니다. 읽음 처리는 <code>c.Channel.MarkAsRead()</code>입니다.</p>
+        <pre><code data-lang="go">if c.IsMention() {                 // 멘션·전체 멘션이면
+    users, _ := c.GetMentions()    // 멘션된 사람들
+    for _, u := range users {
+        log.Println(u.ID, u.Name)
+    }
+}</code></pre>
       </section>
 
       <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage Reply MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">

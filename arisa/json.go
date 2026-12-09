@@ -44,6 +44,29 @@ func (n JSONNumber) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteValue(jsontext.Value(n))
 }
 
+// UnmarshalJSONFrom은 숫자와 숫자 문자열을 모두 받는다.
+func (n *JSONNumber) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	value, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	value = bytes.TrimSpace(value)
+	if len(value) == 0 || string(value) == "null" {
+		*n = ""
+		return nil
+	}
+	if value[0] == '"' {
+		var s string
+		if err := jsonv2.Unmarshal(value, &s, jsonUnmarshalOptions); err != nil {
+			return err
+		}
+		*n = JSONNumber(s)
+		return nil
+	}
+	*n = JSONNumber(value)
+	return nil
+}
+
 // newJSONEncoder는 예전 Encoder와 같은 문자열 이스케이프로 인코더를 만든다.
 // indent가 비어 있지 않면 여러 줄로 출력한다.
 func newJSONEncoder(w io.Writer, indent string) *jsontext.Encoder {
