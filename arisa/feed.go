@@ -94,20 +94,45 @@ type KickHandler func(*KickContext) error
 type InviteHandler func(*InviteContext) error
 type RevisedHandler func(*RevisedContext) error
 
-func adaptHandler[H ~func(*T) error, T any](event string, handler any) H {
-	switch fn := handler.(type) {
-	case nil:
-		var zero H
-		return zero
-	case H:
-		return fn
-	case func(*T) error:
-		return H(fn)
-	case func(*T):
-		return func(v *T) error { fn(v); return nil }
-	default:
-		panic(fmt.Sprintf("arisa: %s unsupported handler type %T", event, handler))
+type FeedFunc interface {
+	~func(*FeedEvent) | ~func(*FeedEvent) error
+}
+
+type DeleteFunc interface {
+	~func(*DeleteContext) | ~func(*DeleteContext) error
+}
+
+type JoinFunc interface {
+	~func(*JoinContext) | ~func(*JoinContext) error
+}
+
+type LeaveFunc interface {
+	~func(*LeaveContext) | ~func(*LeaveContext) error
+}
+
+type KickFunc interface {
+	~func(*KickContext) | ~func(*KickContext) error
+}
+
+type InviteFunc interface {
+	~func(*InviteContext) | ~func(*InviteContext) error
+}
+
+type RevisedFunc interface {
+	~func(*RevisedContext) | ~func(*RevisedContext) error
+}
+
+func adaptFeedEvent[E any](event string, handler any) func(*E) error {
+	if isNilFunc(handler) {
+		return nil
 	}
+	if fn, ok := asFunc[func(*E) error](handler); ok {
+		return fn
+	}
+	if fn, ok := asFunc[func(*E)](handler); ok {
+		return func(ev *E) error { fn(ev); return nil }
+	}
+	panic(fmt.Sprintf("arisa: %s unsupported handler type %T", event, handler))
 }
 
 func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, ev *T) {
@@ -123,43 +148,43 @@ func callFeedHandler[H ~func(*T) error, T any](b *Bot, event string, h H, ev *T)
 	return h(ev)
 }
 
-func (b *Bot) OnDelete(handler any) *Bot {
-	if h := adaptHandler[DeleteHandler, DeleteContext]("OnDelete", handler); h != nil {
+func (b *Bot) OnDelete[T DeleteFunc](handler T) *Bot {
+	if h := adaptFeedEvent[DeleteContext]("OnDelete", handler); h != nil {
 		b.deleteHandlers = append(b.deleteHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnJoin(handler any) *Bot {
-	if h := adaptHandler[JoinHandler, JoinContext]("OnJoin", handler); h != nil {
+func (b *Bot) OnJoin[T JoinFunc](handler T) *Bot {
+	if h := adaptFeedEvent[JoinContext]("OnJoin", handler); h != nil {
 		b.joinHandlers = append(b.joinHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnLeave(handler any) *Bot {
-	if h := adaptHandler[LeaveHandler, LeaveContext]("OnLeave", handler); h != nil {
+func (b *Bot) OnLeave[T LeaveFunc](handler T) *Bot {
+	if h := adaptFeedEvent[LeaveContext]("OnLeave", handler); h != nil {
 		b.leaveHandlers = append(b.leaveHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnKick(handler any) *Bot {
-	if h := adaptHandler[KickHandler, KickContext]("OnKick", handler); h != nil {
+func (b *Bot) OnKick[T KickFunc](handler T) *Bot {
+	if h := adaptFeedEvent[KickContext]("OnKick", handler); h != nil {
 		b.kickHandlers = append(b.kickHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnInvite(handler any) *Bot {
-	if h := adaptHandler[InviteHandler, InviteContext]("OnInvite", handler); h != nil {
+func (b *Bot) OnInvite[T InviteFunc](handler T) *Bot {
+	if h := adaptFeedEvent[InviteContext]("OnInvite", handler); h != nil {
 		b.inviteHandlers = append(b.inviteHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnRevised(handler any) *Bot {
-	if h := adaptHandler[RevisedHandler, RevisedContext]("OnRevised", handler); h != nil {
+func (b *Bot) OnRevised[T RevisedFunc](handler T) *Bot {
+	if h := adaptFeedEvent[RevisedContext]("OnRevised", handler); h != nil {
 		b.revisedHandlers = append(b.revisedHandlers, h)
 	}
 	return b

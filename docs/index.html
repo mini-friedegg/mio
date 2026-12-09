@@ -141,10 +141,10 @@
         <p>프레임워크에 없는 조회가 필요하면 <code>Client.RawQuery</code>로 카톡 DB를 직접 질의합니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput adb">
+      <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
         <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.18</code></pre>
-        <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
+        <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
       </section>
@@ -185,7 +185,7 @@ func main() {
         <p>핸들러는 <code>func(*mio.ChatContext)</code> 또는 <code>func(*mio.ChatContext, *mio.Channel)</code>입니다. <code>bot.Start(ctx)</code>는 <code>ctx</code>가 취소될 때까지 블록합니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout Command 방 찾기 보내기">
+      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout Command Use MiddlewareFunc ChatFunc AnyHandler On 핸들러 제약 방 찾기 보내기">
         <h2 id="bot">Bot</h2>
         <div class="sig"><span>func NewBot(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">루트 별칭: mio.Create</span></div>        <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
 if err != nil {
@@ -211,7 +211,18 @@ bot.On("feed", func(ev *mio.FeedEvent) error { ... })  // 모든 피드
 bot.Command("핑", func(c *mio.ChatContext) error {
     return c.Reply("퐁")
 }, mio.WithAliases("ping"))</code></pre>
-        <p>핸들러 타입이 맞지 않거나 모르는 이벤트 이름이면 panic이 납니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
+        <p>핸들러는 Go 1.27 제네릭 메서드라 <code>ChatFunc</code>·<code>FeedFunc</code>·이벤트별 제약을 만족하는 함수만 받습니다. 시그니처가 다르면 컴파일 오류고, 모르는 이벤트 이름이면 panic입니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
+
+        <table>
+          <thead><tr><th>제약</th><th>받는 함수</th></tr></thead>
+          <tbody>
+            <tr><td><code>ChatFunc</code></td><td><code>func(*ChatContext)</code>, <code>func(*ChatContext) error</code>, <code>func(*ChatContext, *Channel)</code>, <code>func(*ChatContext, *Channel) error</code></td></tr>
+            <tr><td><code>FeedFunc</code></td><td><code>func(*FeedEvent)</code>, <code>func(*FeedEvent) error</code></td></tr>
+            <tr><td><code>DeleteFunc</code>·<code>JoinFunc</code>·<code>LeaveFunc</code>·<code>KickFunc</code>·<code>InviteFunc</code>·<code>RevisedFunc</code></td><td><code>func(*DeleteContext)</code>·<code>func(*DeleteContext) error</code> 식</td></tr>
+            <tr><td><code>AnyHandler</code></td><td>위 전부 — <code>On</code>이 받는 제약</td></tr>
+            <tr><td><code>MiddlewareFunc</code></td><td><code>func(*ChatContext, Handler) error</code></td></tr>
+          </tbody>
+        </table>
 
         <h3 id="bot-channels">방 찾기·보내기</h3>
         <pre><code data-lang="go">ch := bot.GetChannel("내 채팅방") // 이름 또는 ID
@@ -306,7 +317,7 @@ bot.ReplyRawMarkdown(int64(465883954619222), "굵게", rich) // ID</code></pre>
         <p>두 메서드 모두 서식은 adb로 카톡 앱에 공유 인텐트를 넘겨 보냅니다. <code>ADB_PATH</code>·<code>ADB_SERIAL</code>로 경로와 기기를 지정하고, 없으면 PATH의 <code>adb</code>와 첫 온라인 기기를 씁니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="피드 feed FeedEvent OnFeed OnDelete OnInvite OnLeave IsKicked OnKick OnJoin OnRevised 삭제 수정 입장 퇴장 강퇴 초대">
+      <section class="doc-sec" data-search data-keywords="피드 feed FeedEvent OnFeed OnDelete OnInvite OnLeave IsKicked OnKick OnJoin OnRevised DeleteFunc JoinFunc LeaveFunc KickFunc InviteFunc RevisedFunc 삭제 수정 입장 퇴장 강퇴 초대">
         <h2 id="feed">피드 이벤트</h2>
         <pre><code data-lang="go">// import "github.com/mini-friedegg/mio/arisa"
 bot.OnFeed(func(ev *mio.FeedEvent) error { // 모든 피드
@@ -320,7 +331,7 @@ bot.OnLeave(func(l *arisa.LeaveContext) error {
     }
     return nil
 })</code></pre>
-        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정)가 있습니다. 팀채팅 강퇴는 <code>OnLeave</code>의 <code>IsKicked()</code>로 구분하고, 피드 컨텍스트 타입은 <code>arisa</code> 패키지에 있습니다.</p>
+        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정)가 있습니다. 핸들러는 <code>func(*arisa.DeleteContext)</code>처럼 컨텍스트 하나를 받고 error를 돌려주거나 안 돌려주는 형태만 받습니다(<code>DeleteFunc</code> 등 이벤트별 제약). 팀채팅 강퇴는 <code>OnLeave</code>의 <code>IsKicked()</code>로 구분하고, 피드 컨텍스트 타입은 <code>arisa</code> 패키지에 있습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="KakaoLink 카카오링크 Init Send SendKakaoLink 템플릿 appKey origin">
@@ -373,11 +384,11 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
         <p>숫자는 <code>json.Number</code>로 오니 <code>int64</code>·<code>float64</code>로 변환해 씁니다. <code>RawQuery</code>는 카톡 DB 스키마에 의존하므로 프레임워크 메서드로 안 될 때만 씁니다. 타임아웃은 <code>WithCallTimeout</code>(10초), <code>WithUploadTimeout</code>(5분), 조각 크기는 <code>WithChunkSize</code>(64 KiB)입니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="타입 types MessageEvent User MessageType 상수 PhotoAttachment">
+      <section class="doc-sec" data-search data-keywords="타입 types MessageEvent User MessageType 상수 PhotoAttachment ChatFunc FeedFunc AnyHandler MiddlewareFunc">
         <h2 id="types">타입</h2>
         <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>.</p>
         <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code> 같은 첨부 접근자를 가집니다.</p>
-        <p><strong>Target</strong> — <code>interface{ ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다.</p>
+        <p><strong>Target</strong> — <code>interface{ ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
         <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>, <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeReply</code> = 26.</p>
       </section>
 

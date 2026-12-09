@@ -10,7 +10,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 go get github.com/mini-friedegg/mio
 ```
 
-Go 1.27 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 `type Target interface{ ~int64 | ~string }` 제약을 씁니다. JSON은 `encoding/json/v2`를 쓰므로 빌드할 때 `GOEXPERIMENT=jsonv2`를 켭니다.
+Go 1.27 이상과 실행 중인 arisa2(기본 `127.0.0.1:3005`)가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 `type Target interface{ ~int64 | ~string }` 제약을 쓰고, 핸들러 등록은 `ChatFunc`·`FeedFunc`·이벤트별 제약을 씁니다. JSON은 `encoding/json/v2`를 쓰므로 빌드할 때 `GOEXPERIMENT=jsonv2`를 켭니다.
 
 ```sh
 GOEXPERIMENT=jsonv2 go build ./...
@@ -56,11 +56,28 @@ func main() {
 
 ### Bot
 
-- `On("chat" | "feed", handler)` — 이벤트 핸들러 등록 (`func(c)` 또는 `func(c, channel)`)
+- `On("chat" | "feed" | "delete" | "join" | "leave" | "kick" | "invite" | "revised", handler)` — 핸들러 등록. 핸들러는 `ChatFunc`·`FeedFunc`·이벤트별 제약을 만족하는 함수만 받습니다.
+- `OnChat`, `OnFeed`, `OnDelete`, `OnJoin`, `OnLeave`, `OnKick`, `OnInvite`, `OnRevised`, `Command(트리거, handler, 옵션...)`, `Use(미들웨어)`
 - `Start(ctx)` / `Close()` — 수신 시작과 종료
 - `GetChannel(이름·ID)`, `GetChannels(이름·ID)`, `GetAllChannels`
 - `Reply(방, 본문, threadID...)`, `ReplyMarkdown(방, 본문)`, `ReplyRawMarkdown(방, 본문, richText)`
 - `Client()`, `GetAot()`, `KakaoLink()`
+
+### 핸들러
+
+핸들러 등록 메서드는 Go 1.27 제네릭 메서드라 아래 제약을 만족하는 함수만 컴파일됩니다. 시그니처가 다르면 컴파일 오류입니다.
+
+- `ChatFunc` — `func(*ChatContext)`, `func(*ChatContext) error`, `func(*ChatContext, *Channel)`, `func(*ChatContext, *Channel) error`
+- `FeedFunc` — `func(*FeedEvent)`, `func(*FeedEvent) error`
+- `DeleteFunc`·`JoinFunc`·`LeaveFunc`·`KickFunc`·`InviteFunc`·`RevisedFunc` — `func(*DeleteContext)`와 `func(*DeleteContext) error` 식
+- `AnyHandler` — 위 전부 (`On`이 받는 제약)
+- `MiddlewareFunc` — `func(*ChatContext, Handler) error`
+
+```go
+bot.On("chat", func(c *mio.ChatContext, ch *mio.Channel) { ... })
+bot.OnDelete(func(d *arisa.DeleteContext) error { return nil })
+bot.Command("핑", func(c *mio.ChatContext) error { return c.Reply("퐁") })
+```
 
 ### ChatContext
 
@@ -97,6 +114,8 @@ c.ReplyRawMarkdown("굵게 기울임", rich)
 ### 피드
 
 `OnDelete`, `OnJoin`, `OnInvite`, `OnLeave`, `OnKick`, `OnRevised`
+
+핸들러는 `func(*arisa.DeleteContext)`처럼 컨텍스트 하나를 받고 error를 돌려주거나 안 돌려주는 형태만 받습니다(`DeleteFunc` 등 이벤트별 제약).
 
 핸들러에서 panic이 나면 `debug.Stack()`과 함께 로그만 남기고 봇은 계속 돕니다.
 

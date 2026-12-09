@@ -22,6 +22,26 @@ type Middleware func(ctx *ChatContext, next Handler) error
 
 type FeedHandler func(ev *FeedEvent) error
 
+type ChatFunc interface {
+	~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error
+}
+
+type MiddlewareFunc interface {
+	~func(*ChatContext, Handler) error
+}
+
+type AnyHandler interface {
+	~func(*ChatContext) | ~func(*ChatContext) error |
+		~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error |
+		~func(*FeedEvent) | ~func(*FeedEvent) error |
+		~func(*DeleteContext) | ~func(*DeleteContext) error |
+		~func(*JoinContext) | ~func(*JoinContext) error |
+		~func(*LeaveContext) | ~func(*LeaveContext) error |
+		~func(*KickContext) | ~func(*KickContext) error |
+		~func(*InviteContext) | ~func(*InviteContext) error |
+		~func(*RevisedContext) | ~func(*RevisedContext) error
+}
+
 type CommandOption func(*command)
 
 type command struct {
@@ -408,18 +428,19 @@ func (b *Bot) GetAot() (*Aot, error) {
 	return b.client.GetAot(ctx)
 }
 
-func (b *Bot) Use(mw Middleware) *Bot {
-	if mw != nil {
-		b.middlewares = append(b.middlewares, mw)
+func (b *Bot) Use[T MiddlewareFunc](mw T) *Bot {
+	if !isNilFunc(mw) {
+		b.middlewares = append(b.middlewares, Middleware(mw))
 	}
 	return b
 }
 
-func (b *Bot) Command(trigger string, handler Handler, opts ...CommandOption) *Bot {
-	if handler == nil {
+func (b *Bot) Command[T ChatFunc](trigger string, handler T, opts ...CommandOption) *Bot {
+	h := adaptChat(handler)
+	if h == nil {
 		panic("arisa: Bot.Command called with a nil handler")
 	}
-	cmd := &command{trigger: b.normalizeTrigger(trigger), handler: handler}
+	cmd := &command{trigger: b.normalizeTrigger(trigger), handler: h}
 	for _, opt := range opts {
 		opt(cmd)
 	}
@@ -430,63 +451,88 @@ func (b *Bot) Command(trigger string, handler Handler, opts ...CommandOption) *B
 	return b
 }
 
-func (b *Bot) OnChat(handler Handler) *Bot {
-	if handler != nil {
-		b.chatHandlers = append(b.chatHandlers, handler)
+func (b *Bot) OnChat[T ChatFunc](handler T) *Bot {
+	if h := adaptChat(handler); h != nil {
+		b.chatHandlers = append(b.chatHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) OnFeed(handler FeedHandler) *Bot {
-	if handler != nil {
-		b.feedHandlers = append(b.feedHandlers, handler)
+func (b *Bot) OnFeed[T FeedFunc](handler T) *Bot {
+	if h := adaptFeedEvent[FeedEvent]("OnFeed", handler); h != nil {
+		b.feedHandlers = append(b.feedHandlers, h)
 	}
 	return b
 }
 
-func (b *Bot) On(event string, handler any) *Bot {
+func (b *Bot) On[T AnyHandler](event string, handler T) *Bot {
 	switch strings.ToLower(strings.TrimSpace(event)) {
 	case "chat", "message":
-		switch fn := handler.(type) {
-		case func(*ChatContext, *Channel):
-			return b.OnChat(func(c *ChatContext) error { fn(c, c.Channel); return nil })
-		case func(*ChatContext, *Channel) error:
-			return b.OnChat(func(c *ChatContext) error { return fn(c, c.Channel) })
-		case func(*ChatContext):
-			return b.OnChat(func(c *ChatContext) error { fn(c); return nil })
-		case func(*ChatContext) error:
-			return b.OnChat(fn)
-		case Handler:
-			return b.OnChat(fn)
-		default:
-			panic(fmt.Sprintf("arisa: Bot.On(%q) unsupported handler type %T", event, handler))
-		}
+		return b.OnChat(adaptChat(handler))
 	case "feed":
-		switch fn := handler.(type) {
-		case func(*FeedEvent):
-			return b.OnFeed(func(f *FeedEvent) error { fn(f); return nil })
-		case func(*FeedEvent) error:
-			return b.OnFeed(fn)
-		case FeedHandler:
-			return b.OnFeed(fn)
-		default:
-			panic(fmt.Sprintf("arisa: Bot.On(%q) unsupported handler type %T", event, handler))
-		}
+		return b.OnFeed(adaptFeedEvent[FeedEvent]("OnFeed", handler))
 	case "delete", "deleted":
-		return b.OnDelete(handler)
+		return b.OnDelete(adaptFeedEvent[DeleteContext]("OnDelete", handler))
 	case "join", "joined":
-		return b.OnJoin(handler)
+		return b.OnJoin(adaptFeedEvent[JoinContext]("OnJoin", handler))
 	case "leave", "left":
-		return b.OnLeave(handler)
+		return b.OnLeave(adaptFeedEvent[LeaveContext]("OnLeave", handler))
 	case "kick", "kicked":
-		return b.OnKick(handler)
+		return b.OnKick(adaptFeedEvent[KickContext]("OnKick", handler))
 	case "invite", "invited", "group_invite":
-		return b.OnInvite(handler)
+		return b.OnInvite(adaptFeedEvent[InviteContext]("OnInvite", handler))
 	case "revised", "revise", "edited", "changed", "message_changed":
-		return b.OnRevised(handler)
+		return b.OnRevised(adaptFeedEvent[RevisedContext]("OnRevised", handler))
 	default:
 		panic(fmt.Sprintf("arisa: Bot.On unknown event %q", event))
 	}
+}
+
+func adaptChat(handler any) Handler {
+	if isNilFunc(handler) {
+		return nil
+	}
+	switch fn := handler.(type) {
+	case func(*ChatContext) error:
+		return fn
+	case func(*ChatContext, *Channel) error:
+		return func(c *ChatContext) error { return fn(c, c.Channel) }
+	case func(*ChatContext, *Channel):
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }
+	case func(*ChatContext):
+		return func(c *ChatContext) error { fn(c); return nil }
+	}
+	if fn, ok := asFunc[func(*ChatContext) error](handler); ok {
+		return fn
+	}
+	if fn, ok := asFunc[func(*ChatContext, *Channel) error](handler); ok {
+		return func(c *ChatContext) error { return fn(c, c.Channel) }
+	}
+	if fn, ok := asFunc[func(*ChatContext, *Channel)](handler); ok {
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }
+	}
+	panic(fmt.Sprintf("arisa: unsupported chat handler type %T", handler))
+}
+
+func asFunc[T any](handler any) (T, bool) {
+	var zero T
+	v := reflect.ValueOf(handler)
+	if !v.IsValid() || v.Kind() != reflect.Func {
+		return zero, false
+	}
+	target := reflect.TypeOf((*T)(nil)).Elem()
+	if !v.Type().ConvertibleTo(target) {
+		return zero, false
+	}
+	return v.Convert(target).Interface().(T), true
+}
+
+func isNilFunc(handler any) bool {
+	if handler == nil {
+		return true
+	}
+	v := reflect.ValueOf(handler)
+	return v.Kind() == reflect.Func && v.IsNil()
 }
 
 type CommandInfo struct {
