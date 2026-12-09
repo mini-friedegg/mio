@@ -1,6 +1,7 @@
 package arisa
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -15,6 +16,8 @@ import (
 
 var mediaHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
+const maxMediaBytes = 64 << 20
+
 type MediaOption func(*MediaFile)
 
 func WithMediaName(name string) MediaOption {
@@ -26,9 +29,17 @@ func WithMediaMIME(mimeType string) MediaOption {
 }
 
 func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
+	return PrepareMediaContext(context.Background(), source, opts...)
+}
+
+func PrepareMediaContext(ctx context.Context, source string, opts ...MediaOption) (MediaFile, error) {
 	var mf MediaFile
 	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-		resp, err := mediaHTTPClient.Get(source)
+		req, err := http.NewRequestWithContext(orBackground(ctx), http.MethodGet, source, nil)
+		if err != nil {
+			return MediaFile{}, fmt.Errorf("download media: %w", err)
+		}
+		resp, err := mediaHTTPClient.Do(req)
 		if err != nil {
 			return MediaFile{}, fmt.Errorf("download media: %w", err)
 		}
@@ -36,9 +47,14 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return MediaFile{}, fmt.Errorf("download media: HTTP %d %s", resp.StatusCode, resp.Status)
 		}
-		if mf.Data, err = io.ReadAll(resp.Body); err != nil {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaBytes+1))
+		if err != nil {
 			return MediaFile{}, fmt.Errorf("read media response: %w", err)
 		}
+		if len(data) > maxMediaBytes {
+			return MediaFile{}, fmt.Errorf("download media: file is larger than %d bytes", maxMediaBytes)
+		}
+		mf.Data = data
 		if u, err := url.Parse(source); err == nil {
 			if base := path.Base(u.Path); base != "" && base != "/" && base != "." {
 				mf.Name = base
@@ -50,6 +66,13 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 			}
 		}
 	} else {
+		info, err := os.Stat(source)
+		if err != nil {
+			return MediaFile{}, fmt.Errorf("read media file: %w", err)
+		}
+		if info.Size() > maxMediaBytes {
+			return MediaFile{}, fmt.Errorf("read media file: %s is larger than %d bytes", source, maxMediaBytes)
+		}
 		data, err := os.ReadFile(source)
 		if err != nil {
 			return MediaFile{}, fmt.Errorf("read media file: %w", err)
@@ -65,6 +88,13 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 	}
 	mf.detectType()
 	return mf, nil
+}
+
+func orBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func PrepareMediaBytes(data []byte, opts ...MediaOption) MediaFile {

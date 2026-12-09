@@ -1,8 +1,10 @@
 package arisa
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,10 +15,14 @@ const (
 )
 
 func (b *Bot) GetAllChannels() ([]*Channel, error) {
+	return b.GetAllChannelsContext(context.Background())
+}
+
+func (b *Bot) GetAllChannelsContext(ctx context.Context) ([]*Channel, error) {
 	if b == nil || b.client == nil {
-		return nil, errNoClient
+		return nil, ErrNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
+	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
 	defer cancel()
 	channels, err := b.client.GetAllChannels(ctx)
 	if err != nil {
@@ -30,7 +36,7 @@ func (b *Bot) GetAllChannels() ([]*Channel, error) {
 
 func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 	if c == nil {
-		return nil, errNoClient
+		return nil, ErrNoClient
 	}
 	rows, err := c.chatRoomRows(ctx)
 	if err != nil {
@@ -70,12 +76,13 @@ func (c *Client) GetAllChannels(ctx context.Context) ([]*Channel, error) {
 
 func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 	var out []map[string]any
-	for offset := 0; ; offset += allChannelsPageSize {
+	var lastID int64
+	for {
 		sql := fmt.Sprintf(
-			"SELECT id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint FROM chat_rooms WHERE id > 0 ORDER BY last_updated_at DESC, id DESC LIMIT %d OFFSET %d",
-			allChannelsPageSize, offset,
+			"SELECT id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint FROM chat_rooms WHERE id > ? ORDER BY id ASC LIMIT %d",
+			allChannelsPageSize,
 		)
-		rows, err := c.rawQuery(ctx, sql, allChannelsPageSize)
+		rows, err := c.rawQuery(ctx, sql, allChannelsPageSize, lastID)
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +90,18 @@ func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 		if len(rows) < allChannelsPageSize {
 			break
 		}
+		next := rowInt64(rows[len(rows)-1], "id")
+		if next == 0 || next == lastID {
+			break
+		}
+		lastID = next
 	}
+	slices.SortStableFunc(out, func(a, b map[string]any) int {
+		if av, bv := rowInt64(a, "last_updated_at"), rowInt64(b, "last_updated_at"); av != bv {
+			return cmp.Compare(bv, av)
+		}
+		return cmp.Compare(rowInt64(b, "id"), rowInt64(a, "id"))
+	})
 	return out, nil
 }
 

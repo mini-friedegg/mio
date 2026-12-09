@@ -3,6 +3,7 @@ package arisa
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,16 +124,24 @@ type RevisedFunc interface {
 }
 
 func adaptFeedEvent[E any](event string, handler any) func(*E) error {
+	h, err := adaptFeedEventErr[E](event, handler)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func adaptFeedEventErr[E any](event string, handler any) (func(*E) error, error) {
 	if isNilFunc(handler) {
-		return nil
+		return nil, nil
 	}
 	if fn, ok := asFunc[func(*E) error](handler); ok {
-		return fn
+		return fn, nil
 	}
 	if fn, ok := asFunc[func(*E)](handler); ok {
-		return func(ev *E) error { fn(ev); return nil }
+		return func(ev *E) error { fn(ev); return nil }, nil
 	}
-	panic(fmt.Sprintf("arisa: %s unsupported handler type %T", event, handler))
+	return nil, fmt.Errorf("arisa: %s unsupported handler type %T", event, handler)
 }
 
 func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, ev *T) {
@@ -150,42 +159,63 @@ func callFeedHandler[H ~func(*T) error, T any](b *Bot, event string, h H, ev *T)
 
 func (b *Bot) OnDelete[T DeleteFunc](handler T) *Bot {
 	if h := adaptFeedEvent[DeleteContext]("OnDelete", handler); h != nil {
+		b.regMu.Lock()
 		b.deleteHandlers = append(b.deleteHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnJoin[T JoinFunc](handler T) *Bot {
 	if h := adaptFeedEvent[JoinContext]("OnJoin", handler); h != nil {
+		b.regMu.Lock()
 		b.joinHandlers = append(b.joinHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnLeave[T LeaveFunc](handler T) *Bot {
 	if h := adaptFeedEvent[LeaveContext]("OnLeave", handler); h != nil {
+		b.regMu.Lock()
 		b.leaveHandlers = append(b.leaveHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnKick[T KickFunc](handler T) *Bot {
 	if h := adaptFeedEvent[KickContext]("OnKick", handler); h != nil {
+		b.regMu.Lock()
 		b.kickHandlers = append(b.kickHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnInvite[T InviteFunc](handler T) *Bot {
 	if h := adaptFeedEvent[InviteContext]("OnInvite", handler); h != nil {
+		b.regMu.Lock()
 		b.inviteHandlers = append(b.inviteHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnRevised[T RevisedFunc](handler T) *Bot {
 	if h := adaptFeedEvent[RevisedContext]("OnRevised", handler); h != nil {
+		b.regMu.Lock()
 		b.revisedHandlers = append(b.revisedHandlers, h)
+		b.regMu.Unlock()
+	}
+	return b
+}
+
+func (b *Bot) OnPanic[T PanicFunc](handler T) *Bot {
+	if h := adaptFeedEvent[PanicInfo]("OnPanic", handler); h != nil {
+		b.regMu.Lock()
+		b.panicHandlers = append(b.panicHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
@@ -200,7 +230,19 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 		parent = context.Background()
 	}
 
-	for _, h := range b.feedHandlers {
+	b.regMu.RLock()
+	feedHandlers := slices.Clone(b.feedHandlers)
+	deleteHandlers := slices.Clone(b.deleteHandlers)
+	joinHandlers := slices.Clone(b.joinHandlers)
+	leaveHandlers := slices.Clone(b.leaveHandlers)
+	kickHandlers := slices.Clone(b.kickHandlers)
+	inviteHandlers := slices.Clone(b.inviteHandlers)
+	revisedHandlers := slices.Clone(b.revisedHandlers)
+	b.regMu.RUnlock()
+
+	feed.Channel = bindChannel(b.client, b, feed.Channel)
+
+	for _, h := range feedHandlers {
 		if err := callFeedHandler(b, "feed", h, feed); err != nil {
 			b.logf("[go-arisa] feed handler error (%s): %v", feed.Type, err)
 		}
@@ -214,7 +256,7 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, b.handlerDeadline())
 	defer cancel()
 
 	switch {
@@ -223,52 +265,58 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 		if d.err != nil {
 			b.logf("[go-arisa] delete feed: resolve message %d: %v", d.DeletedID, d.err)
 		}
-		runHandlers(b, "delete", b.deleteHandlers, d)
+		runHandlers(b, "delete", deleteHandlers, d)
 
 	case payload.GetMessageChanged() != nil:
 		r := newRevisedContext(ctx, b.client, b, feed)
 		if r.err != nil {
 			b.logf("[go-arisa] revised feed: resolve message %d: %v", r.MessageID, r.err)
 		}
-		runHandlers(b, "revised", b.revisedHandlers, r)
+		runHandlers(b, "revised", revisedHandlers, r)
 
 	case payload.GetUserJoined() != nil:
-		channel := bindChannel(b.client, b, feed.Channel)
+		channel := feed.Channel
 		joinedUsers := usersFromFeedUsers(payload.GetUserJoined().GetJoinedUsers())
 
 		if strings.EqualFold(channel.Type, "OM") {
+			if len(joinHandlers) == 0 {
+				return
+			}
 			j := &JoinContext{Channel: channel, JoinUsers: joinedUsers, Sender: feed.Author, Raw: feed}
-			runHandlers(b, "join", b.joinHandlers, j)
+			runHandlers(b, "join", joinHandlers, j)
 			return
 		}
-		if strings.EqualFold(channel.Type, "MultiChat") && len(b.inviteHandlers) > 0 {
+		if strings.EqualFold(channel.Type, "MultiChat") && len(inviteHandlers) > 0 {
 			i := &InviteContext{Channel: channel, InviteUser: feed.Author, InvitedUsers: joinedUsers, Raw: feed}
 			if len(joinedUsers) > 0 {
 				i.InvitedUser = joinedUsers[0]
 			}
-			runHandlers(b, "invite", b.inviteHandlers, i)
+			runHandlers(b, "invite", inviteHandlers, i)
 		}
 
 	case payload.GetUserLeft() != nil:
+		if len(leaveHandlers) == 0 {
+			return
+		}
 		l := &LeaveContext{
-			Channel:   bindChannel(b.client, b, feed.Channel),
+			Channel:   feed.Channel,
 			LeaveUser: userFromFeedUser(payload.GetUserLeft().GetLeftMember()),
 			Sender:    feed.Author,
 			Raw:       feed,
 		}
 		l.kicked = resolveLeaveKicked(ctx, b, l)
-		runHandlers(b, "leave", b.leaveHandlers, l)
+		runHandlers(b, "leave", leaveHandlers, l)
 
 	case payload.GetUserKicked() != nil:
 		kicked := payload.GetUserKicked()
 		k := &KickContext{
-			Channel:    bindChannel(b.client, b, feed.Channel),
+			Channel:    feed.Channel,
 			KickedUser: userFromFeedUser(kicked.GetKickedUser()),
 			KickedBy:   userFromProto(kicked.GetKickedBy()),
 			Sender:     feed.Author,
 			Raw:        feed,
 		}
-		runHandlers(b, "kick", b.kickHandlers, k)
+		runHandlers(b, "kick", kickHandlers, k)
 	}
 }
 
@@ -303,7 +351,7 @@ func resolveLeaveKicked(ctx context.Context, b *Bot, l *LeaveContext) bool {
 
 func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) (kicked bool, found bool, err error) {
 	rows, err := c.RawQuery(ctx,
-		"SELECT message, v FROM chat_logs WHERE chat_id = ? AND type = 0 AND v LIKE '%DELMEM%' ORDER BY _id DESC LIMIT 6",
+		"SELECT message, v, user_id FROM chat_logs WHERE chat_id = ? AND type = 0 AND v LIKE '%DELMEM%' ORDER BY _id DESC LIMIT 6",
 		channelID)
 	if err != nil {
 		return false, false, err

@@ -8,6 +8,7 @@ import (
 	"log"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +40,8 @@ type AnyHandler interface {
 		~func(*LeaveContext) | ~func(*LeaveContext) error |
 		~func(*KickContext) | ~func(*KickContext) error |
 		~func(*InviteContext) | ~func(*InviteContext) error |
-		~func(*RevisedContext) | ~func(*RevisedContext) error
+		~func(*RevisedContext) | ~func(*RevisedContext) error |
+		~func(*PanicInfo) | ~func(*PanicInfo) error
 }
 
 type CommandOption func(*command)
@@ -63,6 +65,10 @@ func WithDescription(desc string) CommandOption {
 
 func WithRooms(channelIDs ...int64) CommandOption {
 	return func(c *command) {
+		if len(channelIDs) == 0 {
+			c.rooms = nil
+			return
+		}
 		c.rooms = make(map[int64]struct{}, len(channelIDs))
 		for _, id := range channelIDs {
 			c.rooms[id] = struct{}{}
@@ -75,6 +81,18 @@ func WithCooldown(d time.Duration) CommandOption {
 }
 
 type BotOption func(*Bot) error
+
+type PanicInfo struct {
+	Where string
+	Value any
+	Stack []byte
+}
+
+type PanicFunc interface {
+	~func(*PanicInfo) | ~func(*PanicInfo) error
+}
+
+type PanicHandler func(*PanicInfo) error
 
 func WithPrefix(prefix string) BotOption {
 	return func(b *Bot) error {
@@ -108,6 +126,13 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 	}
 }
 
+func WithClientOptions(opts ...ClientOption) BotOption {
+	return func(b *Bot) error {
+		b.clientOptions = append(b.clientOptions, opts...)
+		return nil
+	}
+}
+
 type Bot struct {
 	addr string
 
@@ -120,6 +145,8 @@ type Bot struct {
 
 	client *Client
 
+	clientOptions []ClientOption
+
 	middlewares  []Middleware
 	commands     []*command
 	chatHandlers []Handler
@@ -131,12 +158,21 @@ type Bot struct {
 	kickHandlers    []KickHandler
 	inviteHandlers  []InviteHandler
 	revisedHandlers []RevisedHandler
+	panicHandlers   []PanicHandler
+
+	regMu sync.RWMutex
 
 	mu        sync.Mutex
 	cooldowns map[cooldownKey]time.Time
 	seen      map[int64]struct{}
 	seenOrder []int64
 	watermark int64
+
+	closed    chan struct{}
+	closeOnce sync.Once
+
+	streamMu sync.Mutex
+	stream   *EventStream
 }
 
 type cooldownKey struct {
@@ -159,6 +195,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		logger:         log.Default(),
 		cooldowns:      make(map[cooldownKey]time.Time),
 		seen:           make(map[int64]struct{}),
+		closed:         make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if err := opt(b); err != nil {
@@ -166,7 +203,7 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		}
 	}
 
-	c, err := NewClient(b.addr)
+	c, err := NewClient(b.addr, b.clientOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -176,109 +213,146 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 
 func (b *Bot) Client() *Client { return b.client }
 
-func (b *Bot) GetChannel[T Target](target T) *Channel {
-	if b == nil {
-		return &Channel{lookupErr: errNoClient}
-	}
-	return resolveChannel(b.client, b, target)
+func (b *Bot) GetChannel[T Target](target T) (*Channel, error) {
+	return b.GetChannelContext(context.Background(), target)
 }
 
-func (b *Bot) GetChannels[T Target](target T) []*Channel {
+func (b *Bot) GetChannelContext[T Target](ctx context.Context, target T) (*Channel, error) {
 	if b == nil {
-		return []*Channel{{lookupErr: errNoClient}}
+		return nil, ErrNoClient
 	}
-	return resolveChannels(b.client, b, target)
+	return resolveChannel(ctx, b.client, b, target)
+}
+
+func (b *Bot) GetChannels[T Target](target T) ([]*Channel, error) {
+	return b.GetChannelsContext(context.Background(), target)
+}
+
+func (b *Bot) GetChannelsContext[T Target](ctx context.Context, target T) ([]*Channel, error) {
+	if b == nil {
+		return nil, ErrNoClient
+	}
+	return resolveChannels(ctx, b.client, b, target)
 }
 
 func (b *Bot) Reply[T Target](target T, text string, threadID ...int64) error {
-	if b == nil || b.client == nil {
-		return errNoClient
+	return b.ReplyContext(context.Background(), target, text, threadID...)
+}
+
+func (b *Bot) ReplyContext[T Target](ctx context.Context, target T, text string, threadID ...int64) error {
+	if b == nil {
+		return ErrNoClient
 	}
-	return replyToTarget(nil, b.client, b, target, text, firstThreadID(threadID))
+	ch, err := resolveChannel(ctx, b.client, b, target)
+	if err != nil {
+		return err
+	}
+	return replyToChannel(ctx, b.client, ch.ID, text, firstThreadID(threadID))
 }
 
 func (b *Bot) ReplyMarkdown[T Target](target T, text string) error {
-	if b == nil || b.client == nil {
-		return errNoClient
+	return b.ReplyMarkdownContext(context.Background(), target, text)
+}
+
+func (b *Bot) ReplyMarkdownContext[T Target](ctx context.Context, target T, text string) error {
+	if b == nil {
+		return ErrNoClient
 	}
-	return markdownToTarget(b.client, b, target, text)
+	return markdownToTarget(ctx, b.client, b, target, text)
 }
 
 func (b *Bot) ReplyRawMarkdown[T Target](target T, text string, rich RichText) error {
-	if b == nil || b.client == nil {
-		return errNoClient
+	return b.ReplyRawMarkdownContext(context.Background(), target, text, rich)
+}
+
+func (b *Bot) ReplyRawMarkdownContext[T Target](ctx context.Context, target T, text string, rich RichText) error {
+	if b == nil {
+		return ErrNoClient
 	}
-	return rawMarkdownToTarget(b.client, b, target, text, rich)
+	return rawMarkdownToTarget(ctx, b.client, b, target, text, rich)
 }
 
 func replyToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string, threadID int64) error {
 	if c == nil {
-		return errNoClient
+		return ErrNoClient
 	}
-	ch := resolveChannel(c, b, target)
-	if err := ch.Err(); err != nil {
+	ch, err := resolveChannel(ctx, c, b, target)
+	if err != nil {
 		return err
 	}
 	return replyToChannel(ctx, c, ch.ID, text, threadID)
 }
 
-func resolveChannel[T Target](c *Client, b *Bot, target T) *Channel {
-	if c == nil {
-		return &Channel{bot: b, lookupErr: errNoClient}
+func resolveChannel[T Target](ctx context.Context, c *Client, b *Bot, target T) (*Channel, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
+	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
 	defer cancel()
 
 	id, err := channelIDFor(ctx, c, target)
 	if err != nil {
-		return &Channel{client: c, bot: b, lookupErr: err}
+		return nil, err
 	}
 	if info, err := c.GetChannel(ctx, id); err == nil && info != nil {
 		info.client = c
 		info.bot = b
-		return info
+		return info, nil
 	}
-	return &Channel{client: c, bot: b, ID: id}
+	return &Channel{client: c, bot: b, ID: id}, nil
 }
 
-func resolveChannels[T Target](c *Client, b *Bot, target T) []*Channel {
-	if c == nil {
-		return []*Channel{{bot: b, lookupErr: errNoClient}}
+func resolveChannels[T Target](ctx context.Context, c *Client, b *Bot, target T) ([]*Channel, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), replyLookupTimeout)
+	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
 	defer cancel()
 
-	value := reflect.ValueOf(target)
-	if value.Kind() == reflect.Int64 {
-		id := value.Int()
+	if id, ok := targetChannelID(target); ok {
 		if id == 0 {
-			return []*Channel{{client: c, bot: b, lookupErr: errInvalidChannelID}}
+			return nil, ErrInvalidChannelID
 		}
-		return channelsByIDs(ctx, c, b, []int64{id})
+		return channelsByIDs(ctx, c, b, []int64{id}), nil
 	}
-	name := strings.TrimSpace(value.String())
+	name := targetChannelName(target)
 	if name == "" {
-		return []*Channel{{client: c, bot: b, lookupErr: errEmptyTarget}}
+		return nil, ErrEmptyTarget
 	}
 	ids, err := findChannelIDsByName(ctx, c, name)
 	if err != nil {
-		return []*Channel{{client: c, bot: b, lookupErr: err}}
+		return nil, err
 	}
-	return channelsByIDs(ctx, c, b, ids)
+	return channelsByIDs(ctx, c, b, ids), nil
+}
+
+func targetChannelID[T Target](target T) (int64, bool) {
+	value := reflect.ValueOf(target)
+	switch value.Kind() {
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		return value.Int(), true
+	}
+	return 0, false
+}
+
+func targetChannelName[T Target](target T) string {
+	value := reflect.ValueOf(target)
+	if value.Kind() == reflect.String {
+		return strings.TrimSpace(value.String())
+	}
+	return ""
 }
 
 func channelIDFor[T Target](ctx context.Context, c *Client, target T) (int64, error) {
-	value := reflect.ValueOf(target)
-	if value.Kind() == reflect.Int64 {
-		id := value.Int()
+	if id, ok := targetChannelID(target); ok {
 		if id == 0 {
-			return 0, errInvalidChannelID
+			return 0, ErrInvalidChannelID
 		}
 		return id, nil
 	}
-	name := strings.TrimSpace(value.String())
+	name := targetChannelName(target)
 	if name == "" {
-		return 0, errEmptyTarget
+		return 0, ErrEmptyTarget
 	}
 	return findChannelIDByName(ctx, c, name)
 }
@@ -309,7 +383,7 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 		return 0, err
 	}
 	if len(ids) == 0 {
-		return 0, fmt.Errorf("arisa: channel not found: %s", name)
+		return 0, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
 	}
 	return ids[0], nil
 }
@@ -324,18 +398,42 @@ func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64,
 		}
 	}
 
-	friendNames := map[int64]string{}
-	if rows, err := c.RawQuery(ctx, "SELECT id, name FROM db2.friends"); err == nil {
-		for _, row := range rows {
-			if id := rowInt64(row, "id"); id != 0 {
-				friendNames[id] = strings.TrimSpace(rowString(row, "name"))
-			}
-		}
-	}
-
-	rooms, err := c.RawQuery(ctx, "SELECT id, type, meta, link_id, active_member_ids FROM chat_rooms")
+	rooms, err := c.RawQuery(ctx, "SELECT id, type, meta, link_id, active_member_ids, v FROM chat_rooms")
 	if err != nil {
 		return nil, err
+	}
+
+	directIDs := make(map[int64][]int64, len(rooms))
+	var displayIDs []int64
+	displaySeen := make(map[int64]struct{}, len(rooms))
+	for _, row := range rooms {
+		if rowString(row, "type") != "DirectChat" {
+			continue
+		}
+		id := rowInt64(row, "id")
+		if id == 0 {
+			continue
+		}
+		uids := displayUserIDs(jsonObject(decodeJSONValue(rowString(row, "v"))))
+		directIDs[id] = uids
+		for _, uid := range uids {
+			if _, ok := displaySeen[uid]; ok {
+				continue
+			}
+			displaySeen[uid] = struct{}{}
+			displayIDs = append(displayIDs, uid)
+		}
+	}
+	nicknames := c.userNicknames(ctx, displayIDs)
+	directNames := make(map[int64][]string, len(directIDs))
+	for id, uids := range directIDs {
+		names := make([]string, 0, len(uids))
+		for _, uid := range uids {
+			if n := strings.TrimSpace(nicknames[uid]); n != "" {
+				names = append(names, n)
+			}
+		}
+		directNames[id] = names
 	}
 
 	var ids []int64
@@ -361,7 +459,7 @@ func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64,
 			add(id)
 		case metaHasName(rowString(row, "meta"), name):
 			add(id)
-		case rowString(row, "type") == "DirectChat" && friendHasName(rowString(row, "active_member_ids"), friendNames, name):
+		case hasMemberName(directNames[id], name):
 			add(id)
 		}
 	}
@@ -384,13 +482,9 @@ func metaHasName(raw, name string) bool {
 	return false
 }
 
-func friendHasName(raw string, friendNames map[int64]string, name string) bool {
-	var memberIDs []int64
-	if jsonv2.Unmarshal([]byte(raw), &memberIDs, jsonUnmarshalOptions) != nil {
-		return false
-	}
-	for _, id := range memberIDs {
-		if friendNames[id] == name {
+func hasMemberName(names []string, name string) bool {
+	for _, n := range names {
+		if n == name {
 			return true
 		}
 	}
@@ -423,15 +517,25 @@ func rowString(row map[string]any, key string) string {
 }
 
 func (b *Bot) GetAot() (*Aot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return b.GetAotContext(context.Background())
+}
+
+func (b *Bot) GetAotContext(ctx context.Context) (*Aot, error) {
+	if b == nil || b.client == nil {
+		return nil, ErrNoClient
+	}
+	ctx, cancel := withTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return b.client.GetAot(ctx)
 }
 
 func (b *Bot) Use[T MiddlewareFunc](mw T) *Bot {
-	if !isNilFunc(mw) {
-		b.middlewares = append(b.middlewares, Middleware(mw))
+	if b == nil || isNilFunc(mw) {
+		return b
 	}
+	b.regMu.Lock()
+	b.middlewares = append(b.middlewares, Middleware(mw))
+	b.regMu.Unlock()
 	return b
 }
 
@@ -447,71 +551,152 @@ func (b *Bot) Command[T ChatFunc](trigger string, handler T, opts ...CommandOpti
 	for i, a := range cmd.aliases {
 		cmd.aliases[i] = b.normalizeTrigger(a)
 	}
+	b.regMu.Lock()
 	b.commands = append(b.commands, cmd)
+	b.regMu.Unlock()
 	return b
 }
 
 func (b *Bot) OnChat[T ChatFunc](handler T) *Bot {
 	if h := adaptChat(handler); h != nil {
+		b.regMu.Lock()
 		b.chatHandlers = append(b.chatHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) OnFeed[T FeedFunc](handler T) *Bot {
 	if h := adaptFeedEvent[FeedEvent]("OnFeed", handler); h != nil {
+		b.regMu.Lock()
 		b.feedHandlers = append(b.feedHandlers, h)
+		b.regMu.Unlock()
 	}
 	return b
 }
 
 func (b *Bot) On[T AnyHandler](event string, handler T) *Bot {
+	if err := b.OnE(event, handler); err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func (b *Bot) OnE[T AnyHandler](event string, handler T) error {
+	if b == nil {
+		return ErrNoClient
+	}
 	switch strings.ToLower(strings.TrimSpace(event)) {
 	case "chat", "message":
-		return b.OnChat(adaptChat(handler))
+		h, err := adaptChatErr(handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnChat(h)
+		}
 	case "feed":
-		return b.OnFeed(adaptFeedEvent[FeedEvent]("OnFeed", handler))
+		h, err := adaptFeedEventErr[FeedEvent]("OnFeed", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnFeed(h)
+		}
 	case "delete", "deleted":
-		return b.OnDelete(adaptFeedEvent[DeleteContext]("OnDelete", handler))
+		h, err := adaptFeedEventErr[DeleteContext]("OnDelete", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnDelete(h)
+		}
 	case "join", "joined":
-		return b.OnJoin(adaptFeedEvent[JoinContext]("OnJoin", handler))
+		h, err := adaptFeedEventErr[JoinContext]("OnJoin", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnJoin(h)
+		}
 	case "leave", "left":
-		return b.OnLeave(adaptFeedEvent[LeaveContext]("OnLeave", handler))
+		h, err := adaptFeedEventErr[LeaveContext]("OnLeave", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnLeave(h)
+		}
 	case "kick", "kicked":
-		return b.OnKick(adaptFeedEvent[KickContext]("OnKick", handler))
+		h, err := adaptFeedEventErr[KickContext]("OnKick", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnKick(h)
+		}
 	case "invite", "invited", "group_invite":
-		return b.OnInvite(adaptFeedEvent[InviteContext]("OnInvite", handler))
+		h, err := adaptFeedEventErr[InviteContext]("OnInvite", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnInvite(h)
+		}
 	case "revised", "revise", "edited", "changed", "message_changed":
-		return b.OnRevised(adaptFeedEvent[RevisedContext]("OnRevised", handler))
+		h, err := adaptFeedEventErr[RevisedContext]("OnRevised", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnRevised(h)
+		}
+	case "panic":
+		h, err := adaptFeedEventErr[PanicInfo]("OnPanic", handler)
+		if err != nil {
+			return err
+		}
+		if h != nil {
+			b.OnPanic(h)
+		}
 	default:
-		panic(fmt.Sprintf("arisa: Bot.On unknown event %q", event))
+		return fmt.Errorf("arisa: Bot.On unknown event %q", event)
 	}
+	return nil
 }
 
 func adaptChat(handler any) Handler {
+	h, err := adaptChatErr(handler)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func adaptChatErr(handler any) (Handler, error) {
 	if isNilFunc(handler) {
-		return nil
+		return nil, nil
 	}
 	switch fn := handler.(type) {
 	case func(*ChatContext) error:
-		return fn
+		return fn, nil
 	case func(*ChatContext, *Channel) error:
-		return func(c *ChatContext) error { return fn(c, c.Channel) }
+		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
 	case func(*ChatContext, *Channel):
-		return func(c *ChatContext) error { fn(c, c.Channel); return nil }
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
 	case func(*ChatContext):
-		return func(c *ChatContext) error { fn(c); return nil }
+		return func(c *ChatContext) error { fn(c); return nil }, nil
 	}
 	if fn, ok := asFunc[func(*ChatContext) error](handler); ok {
-		return fn
+		return fn, nil
 	}
 	if fn, ok := asFunc[func(*ChatContext, *Channel) error](handler); ok {
-		return func(c *ChatContext) error { return fn(c, c.Channel) }
+		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
 	}
 	if fn, ok := asFunc[func(*ChatContext, *Channel)](handler); ok {
-		return func(c *ChatContext) error { fn(c, c.Channel); return nil }
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
 	}
-	panic(fmt.Sprintf("arisa: unsupported chat handler type %T", handler))
+	return nil, fmt.Errorf("arisa: unsupported chat handler type %T", handler)
 }
 
 func asFunc[T any](handler any) (T, bool) {
@@ -541,8 +726,12 @@ type CommandInfo struct {
 }
 
 func (b *Bot) Commands() []CommandInfo {
-	out := make([]CommandInfo, 0, len(b.commands))
-	for _, c := range b.commands {
+	b.regMu.RLock()
+	commands := slices.Clone(b.commands)
+	b.regMu.RUnlock()
+
+	out := make([]CommandInfo, 0, len(commands))
+	for _, c := range commands {
 		triggers := make([]string, 0, 1+len(c.aliases))
 		triggers = append(triggers, b.prefix+c.trigger)
 		for _, a := range c.aliases {
@@ -568,22 +757,48 @@ func (b *Bot) logf(format string, args ...any) {
 }
 
 func (b *Bot) wait(ctx context.Context) bool {
+	timer := time.NewTimer(b.reconnectDelay)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(b.reconnectDelay):
+	case <-b.closed:
+		return false
+	case <-timer.C:
 		return true
 	}
+}
+
+func (b *Bot) stopped() bool {
+	if b == nil || b.closed == nil {
+		return false
+	}
+	select {
+	case <-b.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *Bot) handlerDeadline() time.Duration {
+	if b != nil && b.handlerTimeout > 0 {
+		return b.handlerTimeout
+	}
+	return 10 * time.Second
 }
 
 func (b *Bot) Start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if b == nil || b.client == nil {
+		return ErrNoClient
+	}
 
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !b.stopped() {
 		if err := b.client.HealthCheck(ctx); err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || b.stopped() {
 				return nil
 			}
 			b.logf("[go-arisa] health check failed: %v; reconnecting in %s", err, b.reconnectDelay)
@@ -594,12 +809,12 @@ func (b *Bot) Start(ctx context.Context) error {
 		}
 
 		b.refreshWatermark(ctx)
-		b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermark)
+		b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermarkValue())
 
 		if err := b.consume(ctx); err != nil && !errors.Is(err, io.EOF) {
 			b.logf("[go-arisa] event stream: %v", err)
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || b.stopped() {
 			return nil
 		}
 		b.logf("[go-arisa] reconnecting in %s", b.reconnectDelay)
@@ -615,9 +830,14 @@ func (b *Bot) consume(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	b.setStream(stream)
+	defer b.clearStream(stream)
 	defer stream.Close()
 
 	for {
+		if b.stopped() {
+			return nil
+		}
 		ev, err := stream.Recv()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -642,25 +862,48 @@ func (b *Bot) refreshWatermark(ctx context.Context) {
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	if id := toInt64(rows[0]["m"]); id > b.watermark {
+	b.setWatermark(toInt64(rows[0]["m"]))
+}
+
+func (b *Bot) setWatermark(id int64) {
+	b.mu.Lock()
+	if id > b.watermark {
 		b.watermark = id
 	}
+	b.mu.Unlock()
+}
+
+func (b *Bot) watermarkValue() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.watermark
+}
+
+func (b *Bot) isBacklog(id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	wm := b.watermarkValue()
+	return wm > 0 && id <= wm
 }
 
 func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	defer b.recoverPanic("message handler")
 
+	if m == nil {
+		return
+	}
 	if b.ignoreMine && m.Author != nil && m.Author.IsMine {
+		return
+	}
+	if b.isBacklog(m.ID) {
 		return
 	}
 	if !b.markSeen(m.ID) {
 		return
 	}
-	if b.watermark > 0 && m.ID > 0 && m.ID <= b.watermark {
-		return
-	}
 
-	ctx, cancel := context.WithTimeout(parent, b.handlerTimeout)
+	ctx, cancel := context.WithTimeout(parent, b.handlerDeadline())
 	defer cancel()
 
 	c := newChatContext(ctx, b.client, b, m)
@@ -670,8 +913,32 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 }
 
 func (b *Bot) recoverPanic(where string) {
-	if r := recover(); r != nil {
-		b.logf("[go-arisa] panic in %s: %v\n%s", where, r, debug.Stack())
+	r := recover()
+	if r == nil {
+		return
+	}
+	stack := debug.Stack()
+	b.logf("[go-arisa] panic in %s: %v\n%s", where, r, stack)
+	b.notifyPanic(&PanicInfo{Where: where, Value: r, Stack: stack})
+}
+
+func (b *Bot) notifyPanic(info *PanicInfo) {
+	b.regMu.RLock()
+	handlers := slices.Clone(b.panicHandlers)
+	b.regMu.RUnlock()
+	for _, h := range handlers {
+		b.runPanicHandler(h, info)
+	}
+}
+
+func (b *Bot) runPanicHandler(h PanicHandler, info *PanicInfo) {
+	defer func() {
+		if r := recover(); r != nil {
+			b.logf("[go-arisa] panic handler panicked in %s: %v", info.Where, r)
+		}
+	}()
+	if err := h(info); err != nil {
+		b.logf("[go-arisa] panic handler error in %s: %v", info.Where, err)
 	}
 }
 
@@ -681,8 +948,13 @@ func (b *Bot) runHandler(h Handler, c *ChatContext) (err error) {
 }
 
 func (b *Bot) handle() Handler {
+	b.regMu.RLock()
+	chatHandlers := slices.Clone(b.chatHandlers)
+	middlewares := slices.Clone(b.middlewares)
+	b.regMu.RUnlock()
+
 	core := func(c *ChatContext) error {
-		for _, h := range b.chatHandlers {
+		for _, h := range chatHandlers {
 			if err := b.runHandler(h, c); err != nil {
 				b.logf("[go-arisa] chat handler error: %v", err)
 			}
@@ -703,8 +975,8 @@ func (b *Bot) handle() Handler {
 	}
 
 	next := core
-	for i := len(b.middlewares) - 1; i >= 0; i-- {
-		mw, inner := b.middlewares[i], next
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		mw, inner := middlewares[i], next
 		next = func(c *ChatContext) error { return mw(c, inner) }
 	}
 	return next
@@ -720,7 +992,11 @@ func (b *Bot) matchCommand(c *ChatContext) *command {
 	}
 	name = strings.TrimSpace(name)
 
-	for _, cmd := range b.commands {
+	b.regMu.RLock()
+	commands := slices.Clone(b.commands)
+	b.regMu.RUnlock()
+
+	for _, cmd := range commands {
 		if cmd.trigger == name {
 			return cmd
 		}
@@ -738,10 +1014,18 @@ func (b *Bot) allowCooldown(c *ChatContext, cmd *command) bool {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if last, ok := b.cooldowns[key]; ok && time.Since(last) < cmd.cooldown {
+	now := time.Now()
+	if last, ok := b.cooldowns[key]; ok && now.Sub(last) < cmd.cooldown {
 		return false
 	}
-	b.cooldowns[key] = time.Now()
+	if len(b.cooldowns) > 1024 {
+		for k, last := range b.cooldowns {
+			if now.Sub(last) > 24*time.Hour {
+				delete(b.cooldowns, k)
+			}
+		}
+	}
+	b.cooldowns[key] = now
 	return true
 }
 
@@ -767,10 +1051,40 @@ func (b *Bot) markSeen(id int64) bool {
 }
 
 func (b *Bot) Close() error {
-	if b.client == nil {
+	if b == nil {
 		return nil
 	}
+	b.closeOnce.Do(func() {
+		if b.closed != nil {
+			close(b.closed)
+		}
+	})
+	b.closeStream()
 	return b.client.Close()
+}
+
+func (b *Bot) setStream(stream *EventStream) {
+	b.streamMu.Lock()
+	b.stream = stream
+	b.streamMu.Unlock()
+}
+
+func (b *Bot) clearStream(stream *EventStream) {
+	b.streamMu.Lock()
+	if b.stream == stream {
+		b.stream = nil
+	}
+	b.streamMu.Unlock()
+}
+
+func (b *Bot) closeStream() {
+	b.streamMu.Lock()
+	stream := b.stream
+	b.stream = nil
+	b.streamMu.Unlock()
+	if stream != nil {
+		_ = stream.Close()
+	}
 }
 
 func bindChannel(c *Client, b *Bot, ch *Channel) *Channel {

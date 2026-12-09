@@ -27,7 +27,7 @@ const (
 )
 
 type Target interface {
-	~int64 | ~string
+	~int | ~int32 | ~int64 | ~string
 }
 
 type MediaInput interface {
@@ -102,9 +102,8 @@ type User struct {
 }
 
 type Channel struct {
-	client    *Client
-	bot       *Bot
-	lookupErr error
+	client *Client
+	bot    *Bot
 
 	ID          int64
 	Type        string

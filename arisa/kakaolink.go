@@ -24,6 +24,8 @@ const (
 	KakaoLinkTalkVersion = "26.10.1"
 	KakaoLinkAndroidSDK  = 34
 
+	kakaoLinkTimeout = 2 * time.Minute
+
 	kakaoLinkWebViewUA = "Mozilla/5.0 (Linux; Android 14; SM-S908N Build/UP1A.231005.007; wv) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 " +
 		"Chrome/126.0.6478.134 Mobile Safari/537.36"
@@ -79,10 +81,11 @@ type KakaoLink struct {
 	appKey string
 	origin string
 
-	mu     sync.Mutex
-	sendMu sync.Mutex
-	ready  bool
-	http   *http.Client
+	mu        sync.Mutex
+	sendMu    sync.Mutex
+	sessionMu sync.RWMutex
+	ready     bool
+	http      *http.Client
 }
 
 func (c *Client) KakaoLink(appKey, origin string) *KakaoLink {
@@ -98,9 +101,27 @@ func (b *Bot) KakaoLink(appKey, origin string) *KakaoLink {
 	return b.client.KakaoLink(appKey, origin)
 }
 
+func (c *Client) kakaoLink(appKey, origin string) *KakaoLink {
+	key := appKey + "\x00" + origin
+	c.kakaoMu.Lock()
+	defer c.kakaoMu.Unlock()
+	if c.kakao == nil {
+		c.kakao = make(map[string]*KakaoLink)
+	}
+	if k := c.kakao[key]; k != nil {
+		return k
+	}
+	k := c.KakaoLink(appKey, origin)
+	c.kakao[key] = k
+	return k
+}
+
 func (k *KakaoLink) resetSession() {
 	jar, _ := cookiejar.New(nil)
-	k.http = &http.Client{Jar: jar, Timeout: 60 * time.Second}
+	session := &http.Client{Jar: jar, Timeout: 60 * time.Second}
+	k.sessionMu.Lock()
+	k.http = session
+	k.sessionMu.Unlock()
 }
 
 func (k *KakaoLink) Init() error {
@@ -180,16 +201,18 @@ func (k *KakaoLink) SendContext(ctx context.Context, receiverName string, templa
 
 func (ch *Channel) SendKakaoLink(appKey, origin string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if ch == nil {
-		return fmt.Errorf("arisa: channel is nil")
+		return ErrNilChannel
 	}
 	if ch.client == nil {
-		return fmt.Errorf("arisa: channel is not bound to a client")
+		return ErrChannelNoClient
 	}
-	k := ch.client.KakaoLink(appKey, origin)
-	if err := k.Init(); err != nil {
+	k := ch.client.kakaoLink(appKey, origin)
+	ctx, cancel := context.WithTimeout(context.Background(), kakaoLinkTimeout)
+	defer cancel()
+	if err := k.InitContext(ctx); err != nil {
 		return err
 	}
-	return k.Send(ch.Name, templateID, templateArgs, opts...)
+	return k.SendContext(ctx, ch.Name, templateID, templateArgs, opts...)
 }
 
 type kakaoLinkPickerData struct {
@@ -235,7 +258,7 @@ func (k *KakaoLink) login(ctx context.Context) error {
 	}
 	cred, err := k.client.GetCredential(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrKakaoLinkLogin, err)
+		return fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
 	}
 	authorization := cred.Authorization
 	if authorization == "" {
@@ -265,7 +288,7 @@ func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (stri
 
 	body, _, _, err := k.request(ctx, http.MethodPost, "https://api-account.kakao.com/v1/auth/tgt", form, nil, headers, 0)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrKakaoLinkLogin, err)
+		return "", fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
 	}
 
 	var res struct {
@@ -273,7 +296,7 @@ func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (stri
 		Token string `json:"token"`
 	}
 	if err := jsonv2.Unmarshal(body, &res, jsonUnmarshalOptions); err != nil {
-		return "", fmt.Errorf("%w: decode tgt response: %v", ErrKakaoLinkLogin, err)
+		return "", fmt.Errorf("%w: decode tgt response: %w", ErrKakaoLinkLogin, err)
 	}
 	if res.Code != 0 || res.Token == "" {
 		return "", fmt.Errorf("%w: tgt code %d", ErrKakaoLinkLogin, res.Code)
@@ -287,7 +310,7 @@ func (k *KakaoLink) submitTgtToken(ctx context.Context, tgtToken string) error {
 
 	_, _, status, err := k.request(ctx, http.MethodGet, "https://e.kakao.com", nil, nil, headers, 10)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrKakaoLinkLogin, err)
+		return fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("%w: tgt submit status %d", ErrKakaoLinkLogin, status)
@@ -305,7 +328,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		"template_args": templateArgs,
 	}, jsonMarshalOptions)
 	if err != nil {
-		return nil, fmt.Errorf("%w: encode validation params: %v", ErrKakaoLinkSend, err)
+		return nil, fmt.Errorf("%w: encode validation params: %w", ErrKakaoLinkSend, err)
 	}
 
 	form := url.Values{}
@@ -316,7 +339,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 
 	body, finalURL, status, err := k.request(ctx, http.MethodPost, "https://sharer.kakao.com/picker/link", form, nil, k.webHeaders(), 20)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrKakaoLinkSend, err)
+		return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 	}
 	if status >= 400 {
 		return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
@@ -332,7 +355,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		}
 		body, finalURL, status, err = k.request(ctx, http.MethodGet, continueURL, nil, nil, k.webHeaders(), 20)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKakaoLinkSend, err)
+			return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 		}
 		if status >= 400 {
 			return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
@@ -346,7 +369,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		}
 		body, finalURL, status, err = k.request(ctx, http.MethodGet, continueURL, nil, nil, k.webHeaders(), 20)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKakaoLinkSend, err)
+			return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 		}
 		if status >= 400 {
 			return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
@@ -359,14 +382,14 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
 	if err != nil {
-		return nil, fmt.Errorf("%w: decode server data: %v", ErrKakaoLinkSend, err)
+		return nil, fmt.Errorf("%w: decode server data: %w", ErrKakaoLinkSend, err)
 	}
 
 	var payload struct {
 		Data kakaoLinkPickerData `json:"data"`
 	}
 	if err := jsonv2.Unmarshal(raw, &payload, jsonUnmarshalOptions); err != nil {
-		return nil, fmt.Errorf("%w: decode picker data: %v", ErrKakaoLinkSend, err)
+		return nil, fmt.Errorf("%w: decode picker data: %w", ErrKakaoLinkSend, err)
 	}
 	return &payload.Data, nil
 }
@@ -420,7 +443,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 		} `json:"props"`
 	}
 	if err := jsonv2.Unmarshal([]byte(strings.TrimSpace(rest[:end])), &next, jsonUnmarshalOptions); err != nil {
-		return "", fmt.Errorf("%w: decode next data: %v", ErrKakaoLink2FA, err)
+		return "", fmt.Errorf("%w: decode next data: %w", ErrKakaoLink2FA, err)
 	}
 
 	pageContext := next.Props.PageProps.PageContext
@@ -437,11 +460,11 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 
 	pollBody, err := jsonv2.Marshal(map[string]string{"_csrf": csrf, "token": token}, jsonMarshalOptions)
 	if err != nil {
-		return "", fmt.Errorf("%w: encode poll body: %v", ErrKakaoLink2FA, err)
+		return "", fmt.Errorf("%w: encode poll body: %w", ErrKakaoLink2FA, err)
 	}
 	data, _, status, err := k.request(ctx, http.MethodPost, "https://accounts.kakao.com/api/v2/talk_tms_auth/poll_from_service.json", nil, pollBody, k.webHeaders(), 0)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrKakaoLink2FA, err)
+		return "", fmt.Errorf("%w: %w", ErrKakaoLink2FA, err)
 	}
 	if status >= 400 {
 		return "", fmt.Errorf("%w: poll status %d", ErrKakaoLink2FA, status)
@@ -450,7 +473,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 		Status *int `json:"status"`
 	}
 	if err := jsonv2.Unmarshal(data, &poll, jsonUnmarshalOptions); err != nil {
-		return "", fmt.Errorf("%w: decode poll response: %v", ErrKakaoLink2FA, err)
+		return "", fmt.Errorf("%w: decode poll response: %w", ErrKakaoLink2FA, err)
 	}
 	if poll.Status != nil && *poll.Status != 0 {
 		return "", fmt.Errorf("%w: poll status %d", ErrKakaoLink2FA, *poll.Status)
@@ -472,7 +495,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 
 	data, _, _, err := k.request(ctx, http.MethodGet, "https://auth.kakao.com/fa/main.html?"+query.Encode(), nil, nil, k.webHeaders(), 10)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrKakaoLink2FA, err)
+		return fmt.Errorf("%w: %w", ErrKakaoLink2FA, err)
 	}
 	html := string(data)
 
@@ -491,7 +514,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 		AdditionalAuthToken string `json:"additionalAuthToken"`
 	}
 	if err := jsonv2.Unmarshal([]byte(options), &parsed, jsonUnmarshalOptions); err != nil {
-		return fmt.Errorf("%w: decode options: %v", ErrKakaoLink2FA, err)
+		return fmt.Errorf("%w: decode options: %w", ErrKakaoLink2FA, err)
 	}
 
 	form := url.Values{}
@@ -506,7 +529,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 
 	body, _, status, err := k.request(ctx, http.MethodPost, "https://auth.kakao.com/talk_tms_auth/confirm_token.json", form, nil, k.webHeaders(), 0)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrKakaoLink2FA, err)
+		return fmt.Errorf("%w: %w", ErrKakaoLink2FA, err)
 	}
 	if status >= 400 {
 		return fmt.Errorf("%w: confirm status %d", ErrKakaoLink2FA, status)
@@ -515,7 +538,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 		Status *int `json:"status"`
 	}
 	if err := jsonv2.Unmarshal(body, &confirmed, jsonUnmarshalOptions); err != nil {
-		return fmt.Errorf("%w: decode confirm response: %v", ErrKakaoLink2FA, err)
+		return fmt.Errorf("%w: decode confirm response: %w", ErrKakaoLink2FA, err)
 	}
 	if confirmed.Status != nil && *confirmed.Status != 0 {
 		return fmt.Errorf("%w: confirm status %d", ErrKakaoLink2FA, *confirmed.Status)
@@ -539,7 +562,7 @@ func betweenKakaoLink(s, start, end string) (string, bool) {
 func (k *KakaoLink) sendPicker(ctx context.Context, appKey, shortKey, checksum, csrf string, receiver map[string]any) error {
 	receiverJSON, err := jsonv2.Marshal(receiver, jsonMarshalOptions)
 	if err != nil {
-		return fmt.Errorf("%w: encode receiver: %v", ErrKakaoLinkSend, err)
+		return fmt.Errorf("%w: encode receiver: %w", ErrKakaoLinkSend, err)
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(receiverJSON)
 	if pad := (4 - len(encoded)%4) % 4; pad > 0 {
@@ -555,9 +578,9 @@ func (k *KakaoLink) sendPicker(ctx context.Context, appKey, shortKey, checksum, 
 
 	_, _, status, err := k.request(ctx, http.MethodPost, "https://sharer.kakao.com/picker/send", form, nil, k.webHeaders(), 0)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrKakaoLinkSend, err)
+		return fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 	}
-	if status >= 400 {
+	if status < 200 || status >= 300 {
 		return fmt.Errorf("%w: status %d", ErrKakaoLinkSend, status)
 	}
 	return nil
@@ -586,7 +609,12 @@ func (k *KakaoLink) request(ctx context.Context, method, rawURL string, form url
 		req.Header.Set(key, value)
 	}
 
-	client := *k.http
+	client := http.Client{Timeout: 60 * time.Second}
+	k.sessionMu.RLock()
+	if k.http != nil {
+		client = *k.http
+	}
+	k.sessionMu.RUnlock()
 	finalURL := req.URL
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		finalURL = r.URL

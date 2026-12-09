@@ -2,6 +2,7 @@ package arisa
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -281,64 +283,94 @@ func isWordRune(r rune) bool {
 
 const defaultAdbPath = "adb"
 
+const adbTimeout = 20 * time.Second
+
 func (c *ChatContext) ReplyMarkdown(text string) error {
+	return c.ReplyMarkdownContext(nil, text)
+}
+
+func (c *ChatContext) ReplyMarkdownContext(ctx context.Context, text string) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
 	}
-	return sendMarkdown(c.ChannelID(), text)
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return sendMarkdown(ctx, c.ChannelID(), text)
 }
 
 func (c *ChatContext) ReplyMarkdownTo[T Target](target T, text string) error {
+	return c.ReplyMarkdownToContext(nil, target, text)
+}
+
+func (c *ChatContext) ReplyMarkdownToContext[T Target](ctx context.Context, target T, text string) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
 	}
-	return markdownToTarget(c.client, c.bot, target, text)
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return markdownToTarget(ctx, c.client, c.bot, target, text)
 }
 
 func (c *ChatContext) ReplyRawMarkdown(text string, rich RichText) error {
+	return c.ReplyRawMarkdownContext(nil, text, rich)
+}
+
+func (c *ChatContext) ReplyRawMarkdownContext(ctx context.Context, text string, rich RichText) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
 	}
-	return sendRawMarkdown(c.ChannelID(), text, rich)
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return sendRawMarkdown(ctx, c.ChannelID(), text, rich)
 }
 
 func (c *ChatContext) ReplyRawMarkdownTo[T Target](target T, text string, rich RichText) error {
-	if c == nil {
-		return errNilChannel
-	}
-	return rawMarkdownToTarget(c.client, c.bot, target, text, rich)
+	return c.ReplyRawMarkdownToContext(nil, target, text, rich)
 }
 
-func markdownToTarget[T Target](c *Client, b *Bot, target T, text string) error {
+func (c *ChatContext) ReplyRawMarkdownToContext[T Target](ctx context.Context, target T, text string, rich RichText) error {
 	if c == nil {
-		return errNoClient
+		return ErrNilChat
 	}
-	ch := resolveChannel(c, b, target)
-	if err := ch.Err(); err != nil {
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return rawMarkdownToTarget(ctx, c.client, c.bot, target, text, rich)
+}
+
+func markdownToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string) error {
+	if c == nil {
+		return ErrNoClient
+	}
+	ch, err := resolveChannel(ctx, c, b, target)
+	if err != nil {
 		return err
 	}
-	return sendMarkdown(ch.ID, text)
+	return sendMarkdown(ctx, ch.ID, text)
 }
 
-func rawMarkdownToTarget[T Target](c *Client, b *Bot, target T, text string, rich RichText) error {
+func rawMarkdownToTarget[T Target](ctx context.Context, c *Client, b *Bot, target T, text string, rich RichText) error {
 	if c == nil {
-		return errNoClient
+		return ErrNoClient
 	}
-	ch := resolveChannel(c, b, target)
-	if err := ch.Err(); err != nil {
+	ch, err := resolveChannel(ctx, c, b, target)
+	if err != nil {
 		return err
 	}
-	return sendRawMarkdown(ch.ID, text, rich)
+	return sendRawMarkdown(ctx, ch.ID, text, rich)
 }
 
-func sendMarkdown(channelID int64, markdown string) error {
+func sendMarkdown(ctx context.Context, channelID int64, markdown string) error {
 	parsed := parseMarkdown(markdown)
-	return sendRawMarkdown(channelID, parsed.text, parsed.richText)
+	return sendRawMarkdown(ctx, channelID, parsed.text, parsed.richText)
 }
 
-func sendRawMarkdown(channelID int64, text string, rich RichText) error {
+func sendRawMarkdown(ctx context.Context, channelID int64, text string, rich RichText) error {
 	if channelID <= 0 {
-		return errInvalidChannelID
+		return ErrInvalidChannelID
 	}
 	if strings.TrimSpace(text) == "" {
 		return errors.New("arisa: markdown message is empty")
@@ -347,11 +379,11 @@ func sendRawMarkdown(channelID int64, text string, rich RichText) error {
 	if err != nil {
 		return err
 	}
-	path, serial, err := adbTarget()
+	path, serial, err := adbTarget(ctx)
 	if err != nil {
 		return err
 	}
-	return runAdbIntent(path, serial, channelID, text, attachment)
+	return runAdbIntent(ctx, path, serial, channelID, text, attachment)
 }
 
 func richTextJSON(rich RichText) (string, error) {
@@ -367,7 +399,7 @@ func richTextJSON(rich RichText) (string, error) {
 	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
-func adbTarget() (string, string, error) {
+func adbTarget(ctx context.Context) (string, string, error) {
 	path := defaultAdbPath
 	if value := strings.TrimSpace(os.Getenv("ADB_PATH")); value != "" {
 		path = value
@@ -380,7 +412,7 @@ func adbTarget() (string, string, error) {
 			return path, value, nil
 		}
 	}
-	serials, err := adbSerials(path)
+	serials, err := adbSerials(ctx, path)
 	if err != nil {
 		return "", "", err
 	}
@@ -390,8 +422,10 @@ func adbTarget() (string, string, error) {
 	return path, serials[0], nil
 }
 
-func adbSerials(path string) ([]string, error) {
-	output, err := exec.Command(path, "devices").Output()
+func adbSerials(ctx context.Context, path string) ([]string, error) {
+	ctx, cancel := withTimeout(ctx, adbTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, path, "devices").Output()
 	if err != nil {
 		return nil, fmt.Errorf("arisa: ReplyMarkdown failed to query adb devices: %w", err)
 	}
@@ -406,8 +440,10 @@ func adbSerials(path string) ([]string, error) {
 	return serials, nil
 }
 
-func runAdbIntent(path, serial string, channelID int64, text, attachment string) error {
-	cmd := exec.Command(path, "-s", serial, "shell", "sh", "-s")
+func runAdbIntent(ctx context.Context, path, serial string, channelID int64, text, attachment string) error {
+	ctx, cancel := withTimeout(ctx, adbTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-s", serial, "shell", "sh", "-s")
 	cmd.Stdin = strings.NewReader(adbIntentScript(channelID, text, attachment))
 	var output bytes.Buffer
 	cmd.Stdout = &output

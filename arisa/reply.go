@@ -9,10 +9,10 @@ const replyLookupTimeout = 15 * time.Second
 
 func replyToChannel(ctx context.Context, c *Client, channelID int64, text string, threadID int64) error {
 	if c == nil {
-		return errNoClient
+		return ErrNoClient
 	}
 	if channelID <= 0 {
-		return errInvalidChannelID
+		return ErrInvalidChannelID
 	}
 	if ctx == nil {
 		ctx = context.Background()

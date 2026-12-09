@@ -2,8 +2,9 @@ package arisa
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
+	"sync"
 	"time"
 
 	jsonv2 "encoding/json/v2"
@@ -59,6 +60,9 @@ type Client struct {
 	conn *grpc.ClientConn
 	rpc  arisav1.ArisaClient
 	cfg  clientConfig
+
+	kakaoMu sync.Mutex
+	kakao   map[string]*KakaoLink
 }
 
 func NewClient(addr string, opts ...ClientOption) (*Client, error) {
@@ -82,24 +86,67 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 	return &Client{addr: addr, conn: conn, rpc: arisav1.NewArisaClient(conn), cfg: cfg}, nil
 }
 
-func (c *Client) Addr() string { return c.addr }
+func (c *Client) ready() bool {
+	return c != nil && c.rpc != nil
+}
 
-func (c *Client) Close() error { return c.conn.Close() }
+func (c *Client) Addr() string {
+	if c == nil {
+		return ""
+	}
+	return c.addr
+}
+
+func (c *Client) Close() error {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	return c.conn.Close()
+}
 
 func (c *Client) callCtx(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		ctx = context.Background()
+	return withTimeout(ctx, d)
+}
+
+func withTimeout(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
 	}
 	if d <= 0 {
-		return ctx, func() {}
+		return parent, func() {}
 	}
-	if _, ok := ctx.Deadline(); ok {
-		return ctx, func() {}
+	if _, ok := parent.Deadline(); ok {
+		return parent, func() {}
 	}
-	return context.WithTimeout(ctx, d)
+	return context.WithTimeout(parent, d)
+}
+
+func uploadCtx(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	base := context.WithoutCancel(parent)
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if d > 0 {
+		ctx, cancel = context.WithTimeout(base, d)
+	} else {
+		ctx, cancel = context.WithCancel(base)
+	}
+	stop := context.AfterFunc(parent, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func (c *Client) HealthCheck(ctx context.Context) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	if _, err := c.rpc.HealthCheck(ctx, &emptypb.Empty{}); err != nil {
@@ -109,6 +156,10 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 }
 
 func (c *Client) Reply(ctx context.Context, channelID int64, message string, threadID ...int64) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	req := &arisav1.ReplyRequest{ChannelId: channelID, Message: message}
 	if len(threadID) > 0 && threadID[0] != 0 {
 		tid := threadID[0]
@@ -124,6 +175,10 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 }
 
 func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	if _, err := c.rpc.MarkRead(ctx, &arisav1.MarkReadRequest{ChannelId: channelID}); err != nil {
@@ -133,6 +188,10 @@ func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
 }
 
 func (c *Client) EnterChannel(ctx context.Context, channelID int64) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	if _, err := c.rpc.EnterChannel(ctx, &arisav1.EnterChannelRequest{ChannelId: channelID}); err != nil {
@@ -153,6 +212,10 @@ func sendMediaFiles(ctx context.Context, c *Client, channelID int64, files []Med
 }
 
 func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFile, mode ...MediaMode) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	if len(files) == 0 {
 		return fmt.Errorf("arisa: send media: no files")
 	}
@@ -171,11 +234,15 @@ func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFi
 }
 
 func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []MediaFile, mode ...MediaMode) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+
 	if len(files) == 0 {
 		return fmt.Errorf("arisa: send media: no files")
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.uploadTimeout)
+	ctx, cancel := uploadCtx(ctx, c.cfg.uploadTimeout)
 	defer cancel()
 	stream, err := c.rpc.SendMediaByChunk(ctx)
 	if err != nil {
@@ -228,6 +295,10 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 }
 
 func (c *Client) GetUser(ctx context.Context, channelID, userID int64) (*User, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetUser(ctx, &arisav1.GetUserRequest{ChannelId: channelID, UserId: userID})
@@ -238,6 +309,10 @@ func (c *Client) GetUser(ctx context.Context, channelID, userID int64) (*User, e
 }
 
 func (c *Client) GetUsers(ctx context.Context, channelID int64, userIDs []int64) ([]*User, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetUsers(ctx, &arisav1.GetUsersRequest{ChannelId: channelID, UserIds: userIDs})
@@ -252,6 +327,10 @@ func (c *Client) GetUsers(ctx context.Context, channelID int64, userIDs []int64)
 }
 
 func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetChannel(ctx, &arisav1.GetChannelRequest{ChannelId: channelID})
@@ -262,6 +341,10 @@ func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, err
 }
 
 func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*MessageEvent, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetMessage(ctx, &arisav1.GetMessageRequest{ChannelId: channelID, MessageId: messageID})
@@ -272,6 +355,10 @@ func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*M
 }
 
 func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []int64) ([]*MessageEvent, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetMessages(ctx, &arisav1.GetMessagesRequest{ChannelId: channelID, MessageIds: messageIDs})
@@ -288,6 +375,10 @@ func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []
 }
 
 func (c *Client) GetChannelMembers(ctx context.Context, channelID int64) (*ChannelMembers, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetChannelMembers(ctx, &arisav1.GetChannelMembersRequest{ChannelId: channelID})
@@ -302,6 +393,10 @@ func (c *Client) RawQuery(ctx context.Context, sql string, params ...any) ([]map
 }
 
 func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...any) ([]map[string]any, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	paramsJSON := "[]"
 	if len(params) > 0 {
 		b, err := jsonv2.Marshal(params, jsonMarshalOptions)
@@ -340,6 +435,10 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 }
 
 func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, userID ...int64) (string, error) {
+	if !c.ready() {
+		return "", ErrNoClient
+	}
+
 	req := &arisav1.DecryptRequest{Ciphertext: ciphertext, Enc: enc}
 	if len(userID) > 0 && userID[0] != 0 {
 		uid := userID[0]
@@ -356,6 +455,10 @@ func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, use
 }
 
 func (c *Client) GetCredential(ctx context.Context) (*Credential, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
 	res, err := c.rpc.GetCredential(ctx, &emptypb.Empty{})
@@ -371,6 +474,10 @@ func (c *Client) GetCredential(ctx context.Context) (*Credential, error) {
 }
 
 func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	rows, err := c.RawQuery(ctx,
 		`SELECT user_id FROM chat_logs WHERE v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`,
 	)
@@ -393,6 +500,10 @@ func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) 
 }
 
 func (c *Client) GetAot(ctx context.Context) (*Aot, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+
 	cred, err := c.GetCredential(ctx)
 	if err != nil {
 		return nil, err
@@ -401,21 +512,34 @@ func (c *Client) GetAot(ctx context.Context) (*Aot, error) {
 }
 
 func (c *Client) SubscribeEvents(ctx context.Context) (*EventStream, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+	if c == nil || c.rpc == nil {
+		return nil, ErrNoClient
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := c.rpc.SubscribeEvents(ctx, &arisav1.SubscribeEventsRequest{})
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("arisa: subscribe events: %w", err)
 	}
-	return &EventStream{stream: stream}, nil
+	return &EventStream{stream: stream, cancel: cancel}, nil
 }
 
 type EventStream struct {
 	stream arisav1.Arisa_SubscribeEventsClient
+	cancel context.CancelFunc
+	once   sync.Once
 }
 
 func (s *EventStream) Recv() (*Event, error) {
+	if s == nil || s.stream == nil {
+		return nil, io.EOF
+	}
 	raw, err := s.stream.Recv()
 	if err != nil {
 		return nil, err
@@ -423,12 +547,18 @@ func (s *EventStream) Recv() (*Event, error) {
 	return eventFromProto(raw), nil
 }
 
-func (s *EventStream) Close() error { return s.stream.CloseSend() }
-
-var (
-	errNoClient         = errors.New("arisa: client is not initialized")
-	errNilChannel       = errors.New("arisa: channel is nil")
-	errChannelNoClient  = errors.New("arisa: channel is not bound to a client")
-	errInvalidChannelID = errors.New("arisa: invalid channel id 0")
-	errEmptyTarget      = errors.New("arisa: channel target is empty")
-)
+func (s *EventStream) Close() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	s.once.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.stream != nil {
+			err = s.stream.CloseSend()
+		}
+	})
+	return err
+}

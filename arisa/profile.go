@@ -6,7 +6,7 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 	if userID == 0 {
 		return "", nil
 	}
-	if u, err := c.GetUser(ctx, 0, userID); err == nil && u.ProfileImageURL != "" {
+	if u, err := c.GetUser(ctx, 0, userID); err == nil && u != nil && u.ProfileImageURL != "" {
 		return u.ProfileImageURL, nil
 	}
 	url, err := c.profileImageFromTable(ctx, userID,
@@ -36,16 +36,20 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 	if roomID == 0 {
 		return "", nil
 	}
-	if u, err := c.GetUser(ctx, roomID, userID); err == nil {
+	if u, err := c.GetUser(ctx, roomID, userID); err == nil && u != nil {
 		return u.ProfileImageURL, nil
 	}
 	return "", nil
 }
 
 func (c *ChatContext) GetProfileImageURL() (string, error) {
+	return c.GetProfileImageURLContext(nil)
+}
+
+func (c *ChatContext) GetProfileImageURLContext(ctx context.Context) (string, error) {
 	target := c.User
 	if c.IsReply() {
-		if src, err := c.GetSource(); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
+		if src, err := c.GetSourceContext(ctx); err == nil && src != nil && src.User != nil && src.User.ID != 0 {
 			target = src.User
 		}
 	}
@@ -55,7 +59,10 @@ func (c *ChatContext) GetProfileImageURL() (string, error) {
 	if c.client == nil {
 		return target.ProfileImageURL, nil
 	}
-	return c.client.profileImageURL(c.Context(), target.ID)
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return c.client.profileImageURL(ctx, target.ID)
 }
 
 func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query string, keys ...string) (string, error) {

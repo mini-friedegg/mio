@@ -1,6 +1,13 @@
 package mio
 
-import "github.com/mini-friedegg/mio/arisa"
+import (
+	"context"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"github.com/mini-friedegg/mio/arisa"
+)
 
 const DefaultAddr = arisa.DefaultAddr
 
@@ -27,6 +34,9 @@ type (
 	KickFunc       = arisa.KickFunc
 	InviteFunc     = arisa.InviteFunc
 	RevisedFunc    = arisa.RevisedFunc
+	PanicFunc      = arisa.PanicFunc
+	PanicHandler   = arisa.PanicHandler
+	PanicInfo      = arisa.PanicInfo
 	MediaFile      = arisa.MediaFile
 	MediaMode      = arisa.MediaMode
 	MediaOption    = arisa.MediaOption
@@ -37,33 +47,141 @@ type (
 	JSONNumber     = arisa.JSONNumber
 	User           = arisa.User
 	Channel        = arisa.Channel
+	ChannelMembers = arisa.ChannelMembers
 	MessageEvent   = arisa.MessageEvent
 	FeedEvent      = arisa.FeedEvent
+	Event          = arisa.Event
+	Revision       = arisa.Revision
 	Credential     = arisa.Credential
 	Aot            = arisa.Aot
+
+	DeleteContext  = arisa.DeleteContext
+	JoinContext    = arisa.JoinContext
+	LeaveContext   = arisa.LeaveContext
+	KickContext    = arisa.KickContext
+	InviteContext  = arisa.InviteContext
+	RevisedContext = arisa.RevisedContext
+
+	KakaoLink               = arisa.KakaoLink
+	KakaoLinkSendOption     = arisa.KakaoLinkSendOption
+	KakaoLinkSearchFrom     = arisa.KakaoLinkSearchFrom
+	KakaoLinkSearchRoomType = arisa.KakaoLinkSearchRoomType
 )
 
 const (
 	MediaSingle   = arisa.MediaSingle
 	MediaMultiple = arisa.MediaMultiple
+
+	KakaoLinkSearchAll       = arisa.KakaoLinkSearchAll
+	KakaoLinkSearchFriends   = arisa.KakaoLinkSearchFriends
+	KakaoLinkSearchChatRooms = arisa.KakaoLinkSearchChatRooms
+
+	KakaoLinkRoomAll           = arisa.KakaoLinkRoomAll
+	KakaoLinkRoomOpenMultiChat = arisa.KakaoLinkRoomOpenMultiChat
+	KakaoLinkRoomMultiChat     = arisa.KakaoLinkRoomMultiChat
+	KakaoLinkRoomDirectChat    = arisa.KakaoLinkRoomDirectChat
 )
 
 var (
-	Create             = arisa.NewBot
-	NewBot             = arisa.NewBot
-	NewClient          = arisa.NewClient
-	WithDialOptions    = arisa.WithDialOptions
-	WithPrefix         = arisa.WithPrefix
-	WithIgnoreMine     = arisa.WithIgnoreMine
-	WithReconnectDelay = arisa.WithReconnectDelay
-	WithHandlerTimeout = arisa.WithHandlerTimeout
-	WithAliases        = arisa.WithAliases
-	WithDescription    = arisa.WithDescription
-	WithRooms          = arisa.WithRooms
-	WithCooldown       = arisa.WithCooldown
-	NewChatContext     = arisa.NewChatContext
-	PrepareMedia       = arisa.PrepareMedia
-	PrepareMediaBytes  = arisa.PrepareMediaBytes
-	WithMediaName      = arisa.WithMediaName
-	WithMediaMIME      = arisa.WithMediaMIME
+	ErrNoClient         = arisa.ErrNoClient
+	ErrNilChannel       = arisa.ErrNilChannel
+	ErrNilChat          = arisa.ErrNilChat
+	ErrChannelNoClient  = arisa.ErrChannelNoClient
+	ErrInvalidChannelID = arisa.ErrInvalidChannelID
+	ErrEmptyTarget      = arisa.ErrEmptyTarget
+	ErrChannelNotFound  = arisa.ErrChannelNotFound
+
+	ErrKakaoLinkNotInitialized   = arisa.ErrKakaoLinkNotInitialized
+	ErrKakaoLinkLogin            = arisa.ErrKakaoLinkLogin
+	ErrKakaoLink2FA              = arisa.ErrKakaoLink2FA
+	ErrKakaoLinkReceiverNotFound = arisa.ErrKakaoLinkReceiverNotFound
+	ErrKakaoLinkSend             = arisa.ErrKakaoLinkSend
 )
+
+func Create(addr string, opts ...BotOption) (*Bot, error) {
+	return arisa.NewBot(addr, opts...)
+}
+
+func NewBot(addr string, opts ...BotOption) (*Bot, error) {
+	return arisa.NewBot(addr, opts...)
+}
+
+func NewClient(addr string, opts ...ClientOption) (*Client, error) {
+	return arisa.NewClient(addr, opts...)
+}
+
+func NewChatContext(c *Client, m *MessageEvent) *ChatContext {
+	return arisa.NewChatContext(c, m)
+}
+
+func WithDialOptions(opts ...grpc.DialOption) ClientOption {
+	return arisa.WithDialOptions(opts...)
+}
+
+func WithCallTimeout(d time.Duration) ClientOption {
+	return arisa.WithCallTimeout(d)
+}
+
+func WithUploadTimeout(d time.Duration) ClientOption {
+	return arisa.WithUploadTimeout(d)
+}
+
+func WithChunkSize(n int) ClientOption {
+	return arisa.WithChunkSize(n)
+}
+
+func WithPrefix(prefix string) BotOption {
+	return arisa.WithPrefix(prefix)
+}
+
+func WithIgnoreMine(ignore bool) BotOption {
+	return arisa.WithIgnoreMine(ignore)
+}
+
+func WithReconnectDelay(d time.Duration) BotOption {
+	return arisa.WithReconnectDelay(d)
+}
+
+func WithHandlerTimeout(d time.Duration) BotOption {
+	return arisa.WithHandlerTimeout(d)
+}
+
+func WithClientOptions(opts ...ClientOption) BotOption {
+	return arisa.WithClientOptions(opts...)
+}
+
+func WithAliases(names ...string) CommandOption {
+	return arisa.WithAliases(names...)
+}
+
+func WithDescription(desc string) CommandOption {
+	return arisa.WithDescription(desc)
+}
+
+func WithRooms(channelIDs ...int64) CommandOption {
+	return arisa.WithRooms(channelIDs...)
+}
+
+func WithCooldown(d time.Duration) CommandOption {
+	return arisa.WithCooldown(d)
+}
+
+func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
+	return arisa.PrepareMedia(source, opts...)
+}
+
+func PrepareMediaContext(ctx context.Context, source string, opts ...MediaOption) (MediaFile, error) {
+	return arisa.PrepareMediaContext(ctx, source, opts...)
+}
+
+func PrepareMediaBytes(data []byte, opts ...MediaOption) MediaFile {
+	return arisa.PrepareMediaBytes(data, opts...)
+}
+
+func WithMediaName(name string) MediaOption {
+	return arisa.WithMediaName(name)
+}
+
+func WithMediaMIME(mimeType string) MediaOption {
+	return arisa.WithMediaMIME(mimeType)
+}

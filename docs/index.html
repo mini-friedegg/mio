@@ -82,7 +82,7 @@
 
 <section class="hero">
   <div class="hero-inner">
-    <span class="hero-chip">v0.1.19</span>
+    <span class="hero-chip">v0.1.20</span>
     <h1>mio</h1>
     <p class="hero-lead">arisa2용 Go 카카오톡 봇 프레임워크</p>
     <div class="hero-actions">
@@ -116,6 +116,7 @@
         <summary>기능</summary>
         <a href="#markdown">마크다운</a>
         <a href="#feed">피드 이벤트</a>
+        <a href="#feed-panic">패닉</a>
         <a href="#kakaolink">KakaoLink</a>
         <a href="#media">미디어</a>
         <a href="#attachment">Attachment</a>
@@ -143,8 +144,8 @@
 
       <section class="doc-sec" data-search data-keywords="설치 go get 요구사항 go 1.27 제네릭 generic Target MediaInput ChatFunc FeedFunc AnyHandler MiddlewareFunc 제약 constraint 컴파일 adb">
         <h2 id="install">설치</h2>
-        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.19</code></pre>
-        <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
+        <pre><code data-lang="sh">go get github.com/mini-friedegg/mio@v0.1.20</code></pre>
+        <p>Go 1.27 이상, 실행 중인 arisa2가 필요합니다. 방 지정 인자는 Go 1.27 제네릭 메서드라 <code>type Target interface{ ~int | ~int32 | ~int64 | ~string }</code> 제약을 쓰고, 미디어 입력은 <code>MediaInput</code> 제약을 씁니다. 핸들러 등록은 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 씁니다. JSON은 <code>encoding/json/v2</code>를 쓰므로 빌드할 때 <code>GOEXPERIMENT=jsonv2</code>를 켭니다.</p>
         <pre><code data-lang="sh">GOEXPERIMENT=jsonv2 go build ./...</code></pre>
         <p>adb는 마크다운 전송(<code>ReplyMarkdown</code>·<code>ReplyRawMarkdown</code>)에만 필요합니다.</p>
       </section>
@@ -185,9 +186,9 @@ func main() {
         <p>핸들러는 <code>func(*mio.ChatContext)</code> 또는 <code>func(*mio.ChatContext, *mio.Channel)</code>입니다. <code>bot.Start(ctx)</code>는 <code>ctx</code>가 취소될 때까지 블록합니다.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout Command Use MiddlewareFunc ChatFunc AnyHandler On 핸들러 제약 방 찾기 보내기">
+      <section class="doc-sec" data-search data-keywords="Bot Create NewBot 옵션 WithPrefix WithIgnoreMine WithReconnectDelay WithHandlerTimeout Command Use MiddlewareFunc ChatFunc AnyHandler On OnE OnPanic PanicFunc PanicInfo 핸들러 제약 방 찾기 보내기">
         <h2 id="bot">Bot</h2>
-        <div class="sig"><span>func NewBot(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">루트 별칭: mio.Create</span></div>        <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
+        <div class="sig"><span>func Create(addr string, opts ...BotOption) (*Bot, error)</span><span class="ret">같은 시그니처의 arisa.NewBot</span></div>        <pre><code data-lang="go">bot, err := mio.Create("127.0.0.1:3005")
 if err != nil {
     log.Fatal(err)
 }
@@ -207,11 +208,16 @@ defer bot.Close()</code></pre>
         <h3 id="bot-events">이벤트 등록</h3>
         <pre><code data-lang="go">bot.On("chat", func(c *mio.ChatContext) { ... })       // 모든 메시지
 bot.On("feed", func(ev *mio.FeedEvent) error { ... })  // 모든 피드
+bot.On("panic", func(info *mio.PanicInfo) { ... })    // 핸들러 패닉 알림
 
 bot.Command("핑", func(c *mio.ChatContext) error {
     return c.Reply("퐁")
 }, mio.WithAliases("ping"))</code></pre>
-        <p>핸들러는 Go 1.27 제네릭 메서드라 <code>ChatFunc</code>·<code>FeedFunc</code>·이벤트별 제약을 만족하는 함수만 받습니다. 시그니처가 다르면 컴파일 오류고, 모르는 이벤트 이름이면 panic입니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
+        <p>핸들러는 Go 1.27 제네릭 메서드라 <code>ChatFunc</code>·<code>FeedFunc</code>·<code>PanicFunc</code>·이벤트별 제약을 만족하는 함수만 받습니다. 시그니처가 다르면 컴파일 오류고, 모르는 이벤트 이름이나 맞지 않는 핸들러는 panic입니다. panic 대신 error로 받으려면 <code>OnE</code>를 씁니다. 명령어 옵션은 <code>WithAliases</code>, <code>WithDescription</code>, <code>WithRooms</code>, <code>WithCooldown</code>입니다.</p>
+
+        <pre><code data-lang="go">if err := bot.OnE("chat", func(c *mio.ChatContext) error { return nil }); err != nil {
+    log.Println("등록 실패:", err) // unknown event / unsupported handler type
+}</code></pre>
 
         <table>
           <thead><tr><th>제약</th><th>받는 함수</th></tr></thead>
@@ -225,15 +231,15 @@ bot.Command("핑", func(c *mio.ChatContext) error {
         </table>
 
         <h3 id="bot-channels">방 찾기·보내기</h3>
-        <pre><code data-lang="go">ch := bot.GetChannel("내 채팅방") // 이름 또는 ID
-if err := ch.Err(); err != nil {
-    log.Fatal(err)
+        <pre><code data-lang="go">ch, err := bot.GetChannel("내 채팅방") // 이름 또는 ID (int·int32·int64·string)
+if err != nil {
+    log.Fatal(err) // errors.Is(err, mio.ErrChannelNotFound)로 판별
 }
 ch.Send("안녕하세요")
 
 bot.Reply("내 채팅방", "안녕하세요") // 핸들러 밖에서도
 bot.Reply(int64(123456789), "안녕하세요")</code></pre>
-        <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels</code>입니다.</p>
+        <p>방 이름은 정확히 일치해야 합니다. 같은 이름의 방 전부는 <code>GetChannels</code>, 봇이 들어 있는 모든 방은 <code>GetAllChannels</code>입니다. <code>context</code>를 직접 넘기려면 같은 이름에 <code>Context</code>가 붙은 <code>GetChannelContext</code>·<code>ReplyContext</code>·<code>SendContext</code>·<code>ReplyMarkdownContext</code>를 씁니다.</p>
 
         <h3 id="bot-lifecycle">시작과 종료</h3>
         <p><code>Start(ctx)</code>는 끊기면 다시 붙고 <code>Close()</code>는 연결을 닫습니다. <code>Use(mw)</code>로 핸들러 앞뒤에 미들웨어를 끼우고, 그 밖에 <code>Client()</code>, <code>GetAot()</code>, <code>Commands()</code>, <code>KakaoLink()</code>가 있습니다.</p>
@@ -262,6 +268,7 @@ bot.Reply(int64(123456789), "안녕하세요")</code></pre>
 c.Reply("텍스트", threadID)       // 스레드
 c.ReplyTo("내 채팅방", "텍스트")  // 다른 방
 c.ReplyMedia("./image.png")        // 이미지·파일</code></pre>
+        <p>같은 동작에 <code>context</code>를 직접 넘기려면 <code>ReplyContext</code>·<code>ReplyToContext</code>·<code>ReplyMediaContext</code>·<code>ReplyMarkdownContext</code>처럼 <code>Context</code>가 붙은 메서드를 씁니다. <code>c.Context()</code>는 핸들러에 전달된 컨텍스트입니다.</p>
 
         <h3 id="chat-query">조회</h3>
         <pre><code data-lang="go">if src, _ := c.GetSource(); src != nil { // 답장이면 원본
@@ -277,11 +284,11 @@ prev, _ := c.GetPrevChat() // 다음은 GetNextChat</code></pre>
 }</code></pre>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage Reply MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat">
+      <section class="doc-sec" data-search data-keywords="Channel Send SendMedia SendImage Reply ReplyTo MarkAsRead Enter GetMembers GetChatLog GetRecentChats IsTeamChat IsOpenChat IsGroupChat SendContext">
         <h2 id="channel">Channel</h2>
         <p>방 하나입니다. <code>Bot.GetChannel</code>·<code>Bot.GetChannels</code>·<code>Bot.GetAllChannels</code>나 핸들러의 <code>channel</code> 인자로 얻습니다.</p>
-        <pre><code data-lang="go">ch := bot.GetChannel(123456789)
-if err := ch.Err(); err != nil {
+        <pre><code data-lang="go">ch, err := bot.GetChannel(123456789)
+if err != nil {
     log.Fatal(err)
 }
 
@@ -331,7 +338,17 @@ bot.OnLeave(func(l *arisa.LeaveContext) error {
     }
     return nil
 })</code></pre>
-        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정)가 있습니다. 핸들러는 <code>func(*arisa.DeleteContext)</code>처럼 컨텍스트 하나를 받고 error를 돌려주거나 안 돌려주는 형태만 받습니다(<code>DeleteFunc</code> 등 이벤트별 제약). 팀채팅 강퇴는 <code>OnLeave</code>의 <code>IsKicked()</code>로 구분하고, 피드 컨텍스트 타입은 <code>arisa</code> 패키지에 있습니다.</p>
+        <p><code>OnDelete</code>(삭제), <code>OnJoin</code>(오픈채팅 입장), <code>OnInvite</code>(단체방 초대), <code>OnLeave</code>(퇴장), <code>OnKick</code>(오픈채팅 강퇴), <code>OnRevised</code>(수정), <code>OnPanic</code>(핸들러 패닉)이 있습니다. 핸들러는 <code>func(*arisa.DeleteContext)</code>처럼 컨텍스트 하나를 받고 error를 돌려주거나 안 돌려주는 형태만 받습니다(<code>DeleteFunc</code> 등 이벤트별 제약). 팀채팅 강퇴는 <code>OnLeave</code>의 <code>IsKicked()</code>로 구분하고, 피드 컨텍스트 타입은 <code>arisa</code> 패키지에 있습니다.</p>
+
+        <h3 id="feed-panic">패닉</h3>
+        <pre><code data-lang="go">bot.On("panic", func(info *mio.PanicInfo) {
+    log.Printf("[panic] %s: %v", info.Where, info.Value)
+})
+
+bot.OnPanic(func(info *mio.PanicInfo) error {
+    return reportPanic(info) // error는 로그로 남습니다
+})</code></pre>
+        <p>핸들러에서 panic이 나면 봇은 <code>debug.Stack()</code>을 로그에 남기고 계속 돕니다. <code>On("panic", ...)</code>·<code>OnPanic</code>으로 등록한 핸들러는 <code>PanicInfo{Where, Value, Stack}</code>를 받습니다. <code>Where</code>는 <code>"chat handler"</code>·<code>"message handler"</code>처럼 패닉 위치이고, <code>Value</code>는 <code>recover()</code> 값, <code>Stack</code>은 그 시점의 스택입니다. 패닉 핸들러가 panic해도 봇은 죽지 않습니다.</p>
       </section>
 
       <section class="doc-sec" data-search data-keywords="KakaoLink 카카오링크 Init Send SendKakaoLink 템플릿 appKey origin">
@@ -388,28 +405,44 @@ plain, err := bot.Client().Decrypt(ctx, ciphertext, enc, userID)</code></pre>
         <h2 id="types">타입</h2>
         <p><strong>User</strong> — <code>ID</code>, <code>Name</code>, <code>IsMine</code>, <code>ProfileImageURL</code>, <code>ProfileType</code>, <code>Type</code>(<code>host</code>·<code>moderator</code>·<code>member</code>·<code>bot</code>·<code>unknown</code>), <code>LinkID</code>.</p>
         <p><strong>MessageEvent</strong> — <code>ChatContext.Raw</code>가 가리키는 원본. <code>SourceID()</code>, <code>IsThread()</code>, <code>HasAttachment()</code>와 <code>Photo()</code>·<code>Video()</code>·<code>File()</code>·<code>Emoticon()</code>·<code>Reply()</code> 같은 첨부 접근자를 가집니다.</p>
-        <p><strong>Target</strong> — <code>interface{ ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
+        <p><strong>Target</strong> — <code>interface{ ~int | ~int32 | ~int64 | ~string }</code>. 방을 받는 제네릭 메서드의 제약입니다. <strong>MediaInput</strong> — <code>string</code>·<code>[]byte</code>·<code>[]string</code>·<code>MediaFile</code>·<code>[]MediaFile</code>을 받는 제약입니다. <strong>ChatFunc</strong> — <code>interface{ ~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error }</code>. <strong>FeedFunc</strong>·<strong>DeleteFunc</strong>·<strong>JoinFunc</strong>·<strong>LeaveFunc</strong>·<strong>KickFunc</strong>·<strong>InviteFunc</strong>·<strong>RevisedFunc</strong> — 컨텍스트 하나를 받는 두 형태. <strong>PanicFunc</strong> — <code>~func(*PanicInfo) | ~func(*PanicInfo) error</code>. <strong>PanicInfo</strong> — <code>Where string</code>, <code>Value any</code>, <code>Stack []byte</code>. <strong>AnyHandler</strong> — 위 전부를 합친 <code>On</code>·<code>OnE</code>의 제약. <strong>MiddlewareFunc</strong> — <code>~func(*ChatContext, Handler) error</code>.</p>
         <p><strong>상수</strong> — <code>DefaultAddr</code> = <code>"127.0.0.1:3005"</code>, <code>MessageTypeText</code> = 1, <code>MessageTypeImage</code> = 2, <code>MessageTypeReply</code> = 26.</p>
       </section>
 
-      <section class="doc-sec" data-search data-keywords="오류 에러 문제 해결 connection refused channel not found adb panic">
+      <section class="doc-sec" data-search data-keywords="오류 에러 Sentinel errors.Is ErrNoClient ErrNilChannel ErrNilChat ErrChannelNoClient ErrInvalidChannelID ErrEmptyTarget ErrChannelNotFound ErrKakaoLink 문제 해결 connection refused channel not found adb panic">
         <h2 id="errors">오류</h2>
+        <p>주요 오류는 <code>arisa</code>와 루트 <code>mio</code> 양쪽에 센티널로 있고 <code>errors.Is</code>로 판별합니다.</p>
+        <table>
+          <thead><tr><th>센티널</th><th>뜻</th></tr></thead>
+          <tbody>
+            <tr><td><code>ErrNoClient</code></td><td>클라이언트가 없거나 연결되지 않음</td></tr>
+            <tr><td><code>ErrNilChannel</code> · <code>ErrNilChat</code></td><td>nil 리시버</td></tr>
+            <tr><td><code>ErrChannelNoClient</code></td><td>방이 클라이언트에 묶이지 않음</td></tr>
+            <tr><td><code>ErrInvalidChannelID</code></td><td>방 ID가 0</td></tr>
+            <tr><td><code>ErrEmptyTarget</code></td><td>방 이름이 비어 있음</td></tr>
+            <tr><td><code>ErrChannelNotFound</code></td><td>그 이름의 고간이 없음</td></tr>
+            <tr><td><code>ErrKakaoLink*</code></td><td>KakaoLink 초기화·로그인·2FA·수신자·전송 실패</td></tr>
+          </tbody>
+        </table>
+        <pre><code data-lang="go">if _, err := bot.GetChannel("내 채팅방"); errors.Is(err, mio.ErrChannelNotFound) {
+    log.Println("방 이름을 확인하세요")
+}</code></pre>
         <table>
           <thead><tr><th>메시지</th><th>원인</th></tr></thead>
           <tbody>
             <tr><td><code>connection refused</code></td><td>arisa2가 그 주소에 없음</td></tr>
             <tr><td><code>channel not found</code></td><td>방 이름이 정확히 일치하지 않음</td></tr>
-            <tr><td><code>unknown event</code> · <code>unsupported handler type</code></td><td><code>On</code> 인자 확인 (panic)</td></tr>
+            <tr><td><code>unknown event</code> · <code>unsupported handler type</code></td><td><code>On</code> 인자 확인 (panic, <code>OnE</code>는 error)</td></tr>
             <tr><td><code>… requires adb …</code> · <code>no online adb device</code></td><td>adb 미설치·기기 미연결·미승인</td></tr>
             <tr><td><code>markdown message is empty</code></td><td>마크다운 본문이 공백뿐</td></tr>
-            <tr><td>핸들러 panic</td><td>로그에 <code>debug.Stack()</code>과 함께 남기고 봇은 계속 돕니다</td></tr>
+            <tr><td>핸들러 panic</td><td>로그에 <code>debug.Stack()</code>과 함께 남기고 <code>OnPanic</code> 핸들러에 <code>PanicInfo</code> 전달</td></tr>
           </tbody>
         </table>
         <p>핸들러가 돌려준 오류는 봇을 죽이지 않고 <code>[go-arisa] handler error …</code>로 로그에 남습니다.</p>
       </section>
 
       <footer class="footer">
-        <span>mio v0.1.19 · Apache-2.0</span>
+        <span>mio v0.1.20 · Apache-2.0</span>
         <a href="https://github.com/mini-friedegg/mio">GitHub</a>
         <a href="https://pkg.go.dev/github.com/mini-friedegg/mio">pkg.go.dev</a>
         <a href="https://github.com/mini-friedegg/mio/issues">이슈</a>

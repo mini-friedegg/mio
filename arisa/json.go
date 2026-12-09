@@ -35,7 +35,11 @@ func (n JSONNumber) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if n == "" {
 		return enc.WriteValue(jsontext.Value("null"))
 	}
-	return enc.WriteValue(jsontext.Value(n))
+	value := jsontext.Value(n)
+	if value.IsValid() {
+		return enc.WriteValue(value)
+	}
+	return enc.WriteValue(jsontext.Value(strconv.Quote(string(n))))
 }
 
 func (n *JSONNumber) UnmarshalJSONFrom(dec *jsontext.Decoder) error {

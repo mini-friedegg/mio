@@ -100,15 +100,25 @@ func splitCommand(text string) (cmd, param string, args []string) {
 }
 
 func (c *ChatContext) Context() context.Context {
-	if c.ctx != nil {
-		return c.ctx
+	if c == nil || c.ctx == nil {
+		return context.Background()
 	}
-	return context.Background()
+	return c.ctx
 }
 
-func (c *ChatContext) Client() *Client { return c.client }
+func (c *ChatContext) Client() *Client {
+	if c == nil {
+		return nil
+	}
+	return c.client
+}
 
-func (c *ChatContext) Bot() *Bot { return c.bot }
+func (c *ChatContext) Bot() *Bot {
+	if c == nil {
+		return nil
+	}
+	return c.bot
+}
 
 func (c *ChatContext) ChannelID() int64 {
 	if c == nil || c.Channel == nil {
@@ -118,42 +128,63 @@ func (c *ChatContext) ChannelID() int64 {
 }
 
 func (c *ChatContext) Reply(text string, threadID ...int64) error {
+	return c.ReplyContext(nil, text, threadID...)
+}
+
+func (c *ChatContext) ReplyContext(ctx context.Context, text string, threadID ...int64) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
+	}
+	if ctx == nil {
+		ctx = c.Context()
 	}
 	tid := c.ThreadID
 	if len(threadID) > 0 {
 		tid = threadID[0]
 	}
-	return replyToChannel(c.Context(), c.client, c.ChannelID(), text, tid)
+	return replyToChannel(ctx, c.client, c.ChannelID(), text, tid)
 }
 
 func (c *ChatContext) ReplyTo[T Target](target T, text string, threadID ...int64) error {
+	return c.ReplyToContext(nil, target, text, threadID...)
+}
+
+func (c *ChatContext) ReplyToContext[T Target](ctx context.Context, target T, text string, threadID ...int64) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
 	}
-	return replyToTarget(c.Context(), c.client, c.bot, target, text, firstThreadID(threadID))
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	return replyToTarget(ctx, c.client, c.bot, target, text, firstThreadID(threadID))
 }
 
 func (c *ChatContext) ReplyMedia[M MediaInput](input M, mode ...MediaMode) error {
+	return c.ReplyMediaContext(nil, input, mode...)
+}
+
+func (c *ChatContext) ReplyMediaContext[M MediaInput](ctx context.Context, input M, mode ...MediaMode) error {
 	if c == nil {
-		return errNilChannel
+		return ErrNilChat
 	}
-	files, err := normalizeMedia(input)
+	if ctx == nil {
+		ctx = c.Context()
+	}
+	files, err := normalizeMedia(ctx, input)
 	if err != nil {
 		return err
 	}
-	return sendMediaFiles(c.Context(), c.client, c.ChannelID(), files, mode...)
+	return sendMediaFiles(ctx, c.client, c.ChannelID(), files, mode...)
 }
 
-func normalizeMedia[M MediaInput](input M) ([]MediaFile, error) {
+func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, error) {
 	switch v := any(input).(type) {
 	case []MediaFile:
 		return v, nil
 	case MediaFile:
 		return []MediaFile{v}, nil
 	case string:
-		mf, err := PrepareMedia(v)
+		mf, err := PrepareMediaContext(ctx, v)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +192,7 @@ func normalizeMedia[M MediaInput](input M) ([]MediaFile, error) {
 	case []string:
 		files := make([]MediaFile, 0, len(v))
 		for _, s := range v {
-			mf, err := PrepareMedia(s)
+			mf, err := PrepareMediaContext(ctx, s)
 			if err != nil {
 				return nil, err
 			}
@@ -175,53 +206,106 @@ func normalizeMedia[M MediaInput](input M) ([]MediaFile, error) {
 }
 
 func (c *ChatContext) ReplyImage(source string, opts ...MediaOption) error {
-	mf, err := PrepareMedia(source, opts...)
+	return c.ReplyImageContext(nil, source, opts...)
+}
+
+func (c *ChatContext) ReplyImageContext(ctx context.Context, source string, opts ...MediaOption) error {
+	mf, err := PrepareMediaContext(ctx, source, opts...)
 	if err != nil {
 		return err
 	}
-	return c.ReplyMedia([]MediaFile{mf}, MediaSingle)
+	return c.ReplyMediaContext(ctx, []MediaFile{mf}, MediaSingle)
 }
 
 func (c *ChatContext) ReplyImageBytes(name string, data []byte) error {
+	return c.ReplyImageBytesContext(nil, name, data)
+}
+
+func (c *ChatContext) ReplyImageBytesContext(ctx context.Context, name string, data []byte) error {
 	if name == "" {
 		name = "image.png"
 	}
-	return c.ReplyMedia([]MediaFile{{Name: name, Data: data}}, MediaSingle)
+	return c.ReplyMediaContext(ctx, []MediaFile{{Name: name, Data: data}}, MediaSingle)
 }
 
-func (c *ChatContext) HasSource() bool { return c.Raw.SourceID() != 0 }
+func (c *ChatContext) HasSource() bool {
+	if c == nil || c.Raw == nil {
+		return false
+	}
+	return c.Raw.SourceID() != 0
+}
 
 func (c *ChatContext) GetSource() (*ChatContext, error) {
+	return c.GetSourceContext(nil)
+}
+
+func (c *ChatContext) GetSourceContext(ctx context.Context) (*ChatContext, error) {
+	if c == nil || c.Raw == nil || c.client == nil {
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = c.Context()
+	}
 	srcID := c.Raw.SourceID()
 	if srcID == 0 {
 		return nil, nil
 	}
-	ev, err := c.client.GetMessage(c.Context(), c.Channel.ID, srcID)
+	ev, err := c.client.GetMessage(ctx, c.Channel.ID, srcID)
 	if err != nil || ev == nil {
 		return nil, err
 	}
-	return newChatContext(c.Context(), c.client, c.bot, ev), nil
+	return newChatContext(ctx, c.client, c.bot, ev), nil
 }
 
 func (c *ChatContext) GetReadMembers(messageID ...int64) ([]*User, error) {
-	return c.membersByWatermark(true, messageID...)
+	return c.GetReadMembersContext(nil, messageID...)
+}
+
+func (c *ChatContext) GetReadMembersContext(ctx context.Context, messageID ...int64) ([]*User, error) {
+	return c.membersByWatermark(ctx, true, messageID...)
 }
 
 func (c *ChatContext) GetUnreadMembers(messageID ...int64) ([]*User, error) {
-	return c.membersByWatermark(false, messageID...)
+	return c.GetUnreadMembersContext(nil, messageID...)
 }
 
-func (c *ChatContext) membersByWatermark(wantRead bool, messageID ...int64) ([]*User, error) {
+func (c *ChatContext) GetUnreadMembersContext(ctx context.Context, messageID ...int64) ([]*User, error) {
+	return c.membersByWatermark(ctx, false, messageID...)
+}
+
+func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID ...int64) ([]*User, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	if ctx == nil {
+		ctx = c.Context()
+	}
 	targetID := c.ID
 	if len(messageID) > 0 && messageID[0] > 0 {
 		targetID = messageID[0]
 	} else if c.Raw != nil && c.Raw.SourceID() != 0 {
 		targetID = c.Raw.SourceID()
 	}
-	return watermarkMembers(c.Context(), c.client, c.Channel.ID, targetID, wantRead)
+	return watermarkMembers(ctx, c.client, c.Channel.ID, targetID, wantRead)
 }
 
 func (c *ChatContext) GetThreadChats(threadID ...int64) ([]*ChatContext, error) {
+	return c.GetThreadChatsContext(nil, threadID...)
+}
+
+func (c *ChatContext) GetThreadChatsContext(ctx context.Context, threadID ...int64) ([]*ChatContext, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	if ctx == nil {
+		ctx = c.Context()
+	}
 	tid := c.ThreadID
 	if len(threadID) > 0 && threadID[0] > 0 {
 		tid = threadID[0]
@@ -231,27 +315,44 @@ func (c *ChatContext) GetThreadChats(threadID ...int64) ([]*ChatContext, error) 
 	if tid == 0 {
 		return nil, nil
 	}
-	ids, err := queryIDs(c.Context(), c.client, "SELECT id FROM chat_logs WHERE chat_id = ? AND thread_id = ? ORDER BY _id ASC", c.Channel.ID, tid)
+	ids, err := queryIDs(ctx, c.client, "SELECT id FROM chat_logs WHERE chat_id = ? AND thread_id = ? ORDER BY _id ASC", c.Channel.ID, tid)
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	return chatsByIDs(c.Context(), c.client, c.bot, c.Channel.ID, ids)
+	return chatsByIDs(ctx, c.client, c.bot, c.Channel.ID, ids)
 }
 
 func (c *ChatContext) GetPrevChat(count ...int) (*ChatContext, error) {
-	return c.adjacentChat("id < ?", "DESC", count...)
+	return c.GetPrevChatContext(nil, count...)
+}
+
+func (c *ChatContext) GetPrevChatContext(ctx context.Context, count ...int) (*ChatContext, error) {
+	return c.adjacentChat(ctx, "id < ?", "DESC", count...)
 }
 
 func (c *ChatContext) GetNextChat(count ...int) (*ChatContext, error) {
-	return c.adjacentChat("id > ?", "ASC", count...)
+	return c.GetNextChatContext(nil, count...)
 }
 
-func (c *ChatContext) adjacentChat(where, order string, count ...int) (*ChatContext, error) {
+func (c *ChatContext) GetNextChatContext(ctx context.Context, count ...int) (*ChatContext, error) {
+	return c.adjacentChat(ctx, "id > ?", "ASC", count...)
+}
+
+func (c *ChatContext) adjacentChat(ctx context.Context, where, order string, count ...int) (*ChatContext, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	if ctx == nil {
+		ctx = c.Context()
+	}
 	n := 1
 	if len(count) > 0 && count[0] > 0 {
 		n = count[0]
 	}
-	rows, err := c.client.RawQuery(c.Context(),
+	rows, err := c.client.RawQuery(ctx,
 		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND %s ORDER BY id %s LIMIT 1 OFFSET ?", where, order),
 		c.Channel.ID, c.ID, n-1,
 	)
@@ -262,11 +363,11 @@ func (c *ChatContext) adjacentChat(where, order string, count ...int) (*ChatCont
 	if id == 0 {
 		return nil, nil
 	}
-	ev, err := c.client.GetMessage(c.Context(), c.Channel.ID, id)
+	ev, err := c.client.GetMessage(ctx, c.Channel.ID, id)
 	if err != nil || ev == nil {
 		return nil, err
 	}
-	return newChatContext(c.Context(), c.client, c.bot, ev), nil
+	return newChatContext(ctx, c.client, c.bot, ev), nil
 }
 
 func (c *ChatContext) IsNormal() bool     { return c.Type == 1 }
@@ -286,6 +387,10 @@ func (c *ChatContext) IsMention() bool {
 }
 
 func (c *ChatContext) GetMentions() ([]*User, error) {
+	return c.GetMentionsContext(nil)
+}
+
+func (c *ChatContext) GetMentionsContext(ctx context.Context) ([]*User, error) {
 	if c == nil || c.Raw == nil {
 		return nil, nil
 	}
@@ -300,15 +405,29 @@ func (c *ChatContext) GetMentions() ([]*User, error) {
 		}
 		return users, nil
 	}
+	if ctx == nil {
+		ctx = c.Context()
+	}
 	var channelID int64
 	if c.Channel != nil {
 		channelID = c.Channel.ID
 	}
-	return c.client.GetUsers(c.Context(), channelID, ids)
+	return c.client.GetUsers(ctx, channelID, ids)
 }
 
 func (c *ChatContext) String() string {
-	return fmt.Sprintf("%s/%s: %s", c.Channel.Name, c.User.Name, c.Text)
+	if c == nil {
+		return "<nil>"
+	}
+	name := ""
+	if c.Channel != nil {
+		name = c.Channel.Name
+	}
+	user := ""
+	if c.User != nil {
+		user = c.User.Name
+	}
+	return fmt.Sprintf("%s/%s: %s", name, user, c.Text)
 }
 
 func queryIDs(ctx context.Context, c *Client, sql string, args ...any) ([]int64, error) {
@@ -361,13 +480,26 @@ func watermarkMembers(ctx context.Context, c *Client, channelID, targetID int64,
 }
 
 func parseJSONInt64Array(v any) []int64 {
-	s, ok := v.(string)
-	if !ok || s == "" {
-		return nil
+	switch value := v.(type) {
+	case []int64:
+		return value
+	case []any:
+		out := make([]int64, 0, len(value))
+		for _, item := range value {
+			if id := toInt64(item); id != 0 {
+				out = append(out, id)
+			}
+		}
+		return out
+	case string:
+		if value == "" {
+			return nil
+		}
+		var arr []int64
+		if err := jsonv2.Unmarshal([]byte(value), &arr, jsonUnmarshalOptions); err != nil {
+			return nil
+		}
+		return arr
 	}
-	var arr []int64
-	if err := jsonv2.Unmarshal([]byte(s), &arr, jsonUnmarshalOptions); err != nil {
-		return nil
-	}
-	return arr
+	return nil
 }
