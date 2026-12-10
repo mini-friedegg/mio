@@ -104,6 +104,19 @@ func (n *FlexInt64) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+func jsonBool(v any) bool {
+	switch value := v.(type) {
+	case bool:
+		return value
+	case string:
+		return value == "true" || value == "1"
+	case JSONNumber:
+		n, err := value.Int64()
+		return err == nil && n != 0
+	}
+	return false
+}
+
 type jsonDecoder struct {
 	dec *jsontext.Decoder
 	brd *bytes.Reader

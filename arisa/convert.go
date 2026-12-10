@@ -3,6 +3,7 @@ package arisa
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	arisav1 "github.com/mini-friedegg/mio/gen/arisa/v1"
 )
@@ -163,6 +164,24 @@ func feedPayload(f *arisav1.FeedPayload) (string, any) {
 	default:
 		return "unknown", nil
 	}
+}
+
+func timeFromRFC3339(value string) time.Time {
+	if value == "" {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed
+}
+
+func timeFromUnix(seconds int64) time.Time {
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0)
 }
 
 func toInt64(v any) int64 {

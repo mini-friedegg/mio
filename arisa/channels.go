@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	allChannelsPageSize = 200
-	allChannelsBatch    = 200
-	chatRoomColumns     = "id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint"
+	allChannelsPageSize    = 200
+	allChannelsBatch       = 200
+	chatRoomColumns        = "id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint"
+	chatRoomWarehouseQuery = "SELECT meta, v FROM chat_rooms WHERE id = ?"
+	warehouseMetaType      = 15
 )
 
 func (b *Bot) GetAllChannels(ctx context.Context) ([]*Channel, error) {
@@ -186,6 +188,7 @@ func (c *Client) userNicknames(ctx context.Context, ids []int64) map[int64]strin
 
 type chatRowFields struct {
 	linkID      int64
+	warehouse   bool
 	displayIDs  []int64
 	meta        []any
 	v           map[string]any
@@ -194,13 +197,44 @@ type chatRowFields struct {
 
 func chatRowFieldsOf(row map[string]any) chatRowFields {
 	v := jsonObject(decodeJSONValue(rowString(row, "v")))
+	meta := jsonArray(decodeJSONValue(rowString(row, "meta")))
 	return chatRowFields{
 		linkID:      rowInt64(row, "link_id"),
+		warehouse:   metaWarehouse(meta, v),
 		displayIDs:  displayUserIDs(v),
-		meta:        jsonArray(decodeJSONValue(rowString(row, "meta"))),
+		meta:        meta,
 		v:           v,
 		privateMeta: decodeJSONValue(rowString(row, "private_meta")),
 	}
+}
+
+func metaWarehouse(meta []any, v map[string]any) bool {
+	if jsonBool(v["warehouse"]) {
+		return true
+	}
+	for _, item := range meta {
+		entry := jsonObject(item)
+		if entry == nil || toInt64(entry["type"]) != warehouseMetaType {
+			continue
+		}
+		if jsonBool(jsonObject(decodeJSONValue(jsonString(entry["content"])))["warehouse"]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) fillWarehouse(ctx context.Context, ch *Channel) {
+	if c == nil || ch == nil || ch.IsWarehouse || !ch.IsMultiChat() {
+		return
+	}
+	rows, err := c.rawQuery(ctx, chatRoomWarehouseQuery, 1, ch.ID)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	meta := jsonArray(decodeJSONValue(rowString(rows[0], "meta")))
+	v := jsonObject(decodeJSONValue(rowString(rows[0], "v")))
+	ch.IsWarehouse = metaWarehouse(meta, v)
 }
 
 func (c *Client) channelFromRow(row map[string]any, openNames, nicknames map[int64]string) *Channel {
@@ -240,6 +274,7 @@ func (c *Client) channelFromFields(fields chatRowFields, row map[string]any, ope
 		LastJoinedLogID:    rowInt64(row, "last_joined_log_id"),
 		ActiveMembersCount: int(rowInt64(row, "active_members_count")),
 		IsHint:             rowInt64(row, "is_hint") != 0,
+		IsWarehouse:        fields.warehouse,
 		Meta:               fields.meta,
 		LinkID:             fields.linkID,
 		V:                  fields.v,

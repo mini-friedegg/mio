@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -365,6 +366,7 @@ func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, err
 	}
 	ch := channelFromProto(res)
 	c.fillLinkID(ctx, ch)
+	c.fillWarehouse(ctx, ch)
 	return ch, nil
 }
 
@@ -552,12 +554,22 @@ func (c *Client) GetCredential(ctx context.Context) (*Credential, error) {
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get credential: %w", err)
 	}
+	deviceUUID := bareDeviceUUID(res.GetDeviceUuid())
 	return &Credential{
 		AccessToken:   res.GetAccessToken(),
 		RefreshToken:  res.GetRefreshToken(),
-		DeviceUUID:    res.GetDeviceUuid(),
-		Authorization: res.GetAccessToken() + "-" + res.GetDeviceUuid(),
+		DeviceUUID:    deviceUUID,
+		Authorization: res.GetAccessToken() + "-" + deviceUUID,
 	}, nil
+}
+
+func bareDeviceUUID(deviceUUID string) string {
+	if i := strings.LastIndexByte(deviceUUID, '@'); i >= 0 {
+		if bare := deviceUUID[i+1:]; bare != "" {
+			return bare
+		}
+	}
+	return deviceUUID
 }
 
 func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) {

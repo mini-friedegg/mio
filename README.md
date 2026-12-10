@@ -4,7 +4,7 @@ arisa2 위에서 도는 Go 카카오톡 봇 프레임워크
 
 문서: https://mini-friedegg.github.io/mio/
 
-현재 버전: v1.0.0
+현재 버전: v1.0.1
 
 ## 설치
 
@@ -132,8 +132,8 @@ c.WithContext(ctx).Reply("저 방에", mio.WithTarget("내 채팅방"))
 ### Channel
 
 - v0.1.31부터 전송은 `Bot.Reply*`·`ChatContext.Reply*`로 모였고, `Channel`에서 보내는 것은 `SendKakaoLink(ctx, appKey, origin, templateID, args, 옵션...)`뿐입니다.
-- `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`
-- 방 종류는 `IsDirectChat()`·`IsMultiChat()`·`IsOpenChat()`·`IsTeamChat()`·`IsGroupChat()`처럼 `ctx` 없이 필드로 판별합니다.
+- `MarkAsRead(ctx)`, `Enter(ctx)`, `GetInfo(ctx)`, `GetMembers(ctx)`, `GetMemberIDs(ctx)`, `GetUser(ctx, id)`, `GetBot(ctx)`, `GetMessage(ctx, id)`, `GetRecentChats(ctx, 옵션...)`, `GetChatLog(ctx, sinceID, 옵션...)`, `GetThreadChats(ctx, threadID)`, `GetReadMembers(ctx, messageID)`, `GetUnreadMembers(ctx, messageID)`, `GetNotices(ctx)`, `GetPinnedNotices(ctx)`, `GetOpenLink(ctx)`
+- 방 종류는 `IsDirectChat()`·`IsMultiChat()`·`IsOpenChat()`·`IsTeamChat()`·`IsGroupChat()`처럼 `ctx` 없이 필드로 판별합니다. 실제 팀채팅방의 `chat_rooms.type`도 `MultiChat`이라, `IsTeamChat()`은 `chat_rooms.meta`의 `type:15`(`{"warehouse":true,…}`)를 읽은 `Channel.IsWarehouse`까지 봅니다. `GetAllChannels`·`Channel.GetInfo`·`Client.GetChannel`·`Bot.GetChannel`이 이 값을 채우고(일반방은 `chat_rooms` meta를 1회 조회), `IsGroupChat()`은 팀채팅도 그룹방으로 봅니다.
 - `Enter(ctx)`는 그 방을 카톡 앱으로 엽니다. `adb`로 `ENTER_CHAT_ROOM` 인텐트(`SplashActivity`, `chatRoomId`)를 보내고, `adb`가 없거나 인텐트가 실패하면 `arisa2`의 `EnterChannel`(구버전 경로)로 넘어갑니다.
 
 ### 멤버
@@ -153,6 +153,24 @@ log.Println(ch.LinkID)           // 오픈채팅방 링크 ID (일반방은 0)
 - `Member` — `ID`(`open_chat_member.user_id` 또는 `active_member_ids`의 유저 ID), `Nickname`, `Type`(`host`·`moderator`·`member`·`bot`·`unknown`), `LinkMemberType`(오픈채팅 원본 `link_member_type`), `ProfileImageURL`, `FullProfileImageURL`, `OriginalProfileImageURL`, `LinkID`(오픈채팅의 오픈링크 프로필 ID, `profile_link_id`), `RoomLinkID`(방 링크 ID, `link_id`), `Privilege`, `Report`, `Active`(오픈채팅 `type`이 1000인지 — 나간 멤버는 `false`, 일반방·팀채팅은 `true`)
 - `Channel.LinkID`는 오픈채팅방의 `link_id`입니다. `GetAllChannels`·`GetChannel`과 핸들러의 방에서 자동으로 채워지고, 오픈채팅인데 값이 비어 있으면 `chat_rooms.link_id`를 1회 조회해 클라이언트별 캐시(최대 4,096개)에 담습니다. 일반방은 0입니다.
 - 오픈채팅인데 `open_chat_member`에 행이 없거나, 일반방·팀채팅의 `active_member_ids`가 비어 있으면 `nil, nil`입니다.
+
+### 공지와 오픈링크
+
+톡게시판 공지와 오픈채팅 링크 정보는 카톡이 로컬 DB에 이미 받아 둔 평문이라 복호화 없이 방 하나당 1쿼리로 읽습니다.
+
+```go
+notices, err := ch.GetNotices(ctx)      // 방의 최신 공지
+pins, err := ch.GetPinnedNotices(ctx)   // 톡게시판 상단 고정글
+link, err := ch.GetOpenLink(ctx)        // 오픈채팅 링크 정보 (오픈채팅이 아니면 nil)
+```
+
+- `GetNotices(ctx)` — `chat_rooms.moim_meta`의 `t:1` 항목입니다. 방마다 **최신 공지 1건**만 로컬에 남기 때문에 과거 공지는 서버(talkboard.kakao.com)에만 있습니다. 공지가 없으면 빈 슬라이스입니다.
+- `GetPinnedNotices(ctx)` — `db2.talk_board_notices.pins`의 고정글 전부(현재 최대 3건)입니다. `Text`는 앱이 저장한 미리보기라 길면 약 200자에서 잘리고, 전문은 `GetNotices` 쪽이 온전합니다.
+- `Notice` — `ChannelID`, `PostID`, `Type`, `Text`, `JSONText`, `OwnerID`, `SetterID`, `CreatedAt`, `IsNotice`, `Thumbnail`
+- `PinnedNotice` — `ChannelID`, `PinID`, `Type`, `Text`(조각들을 줄바꿈으로 합친 값), `WebLink`(`talkboard.kakao.com/notice?chatId=…`)
+- `GetOpenLink(ctx)` — `db2.open_link`를 `chat_rooms.link_id`로 조인해 1쿼리로 읽습니다. `OpenLink`는 `LinkID`, `OwnerID`, `Name`, `Description`, `Tags`, `URL`(입장 링크), `ImageURL`, `Type`, `MemberLimit`, `DirectLimit`, `Searchable`, `Active`, `Expired`, `CreatedAt`입니다.
+- `Tags`는 `open_link.v`의 `meta.tags` 중 `t:2` 항목을 `#태그` 그대로 담습니다. `MemberLimit`·`DirectLimit`이 0이면 제한이 없습니다.
+- 오픈채팅 **입장 비밀번호(참여 코드)는 로컬 DB 어디에도 없습니다** — `open_link` 18개 컬럼 전부 확인했습니다.
 
 ### Client
 
@@ -243,18 +261,26 @@ bot.ReplyLocation(ctx, int64(465883954619222), loc)
 
 ### 미니이모티콘
 
-`mio.MiniEmoji`로 카톡 미니이모티콘(작은 임티)을 본문과 함께 보냅니다. `ID`는 임티 식별자(`1200281_009`), `At`은 글자 위치, `Len`은 차지하는 글자 수입니다.
+`mio.MiniEmoji`로 카톡 미니이모티콘(작은 임티)을 본문과 함께 보냅니다. `ID`는 임티 식별자(`1200281_009`, `숫자_숫자`)이고, 임티 하나가 본문의 `(` 자리 하나에 들어갑니다.
 
 ```go
-c.ReplyMiniEmoji("(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})                 // 이 방
-c.ReplyMiniEmojiTo("내 채팅방", "(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})  // 다른 방
-bot.ReplyMiniEmoji(ctx, int64(465883954619222), "(손)", mio.MiniEmoji{ID: "1200281_009", At: []int{1}, Len: 3})
+c.ReplyMiniEmoji("(손) 안녕", mio.MiniEmoji{ID: "1200281_009"})                // 이 방
+c.ReplyMiniEmojiTo("내 채팅방", "(손)(웃)", mio.MiniEmoji{ID: "1200281_009"}, mio.MiniEmoji{ID: "1200281_010"})  // 다른 방
+bot.ReplyMiniEmoji(ctx, int64(465883954619222), "(손)", mio.MiniEmoji{ID: "1200281_009", At: 1, Len: 3})
 ```
 
-본문은 `(손)` 같은 대체 텍스트이고, 첨부는 카톡 `EmojiAttachment` 스키마 그대로 `{"emojis":{"items":[{"at":[1],"id":"1200281_009","len":3}],"total_item":1,"total_len":3}}`입니다. `total_item`은 임티 개수, `total_len`은 각 임티의 `Len`×`At` 개수 합계로 자동으로 채웁니다.
+본문은 `(손)` 같은 대체 텍스트이고, 첨부는 카톡 `EmojiAttachment` 스키마 그대로 `{"emojis":{"items":[{"at":[1],"id":"1200281_009","len":3}],"total_item":1,"total_len":3}}`입니다.
 
-- 본문이 비었거나 임티가 하나도 없으면 보내지 않고 오류를 돌려줍니다.
-- `ID`가 비었거나 `At`이 비었거나 `Len`이 0 이하인 임티가 하나라도 있으면 보내기 전에 거부합니다.
+- `At`은 몇 번째 `(`인지(1부터)이고, 0이면 아직 쓰지 않은 가장 앞의 `(`를 차례로 씁니다.
+- `Len`은 그 자리가 차지하는 글자 수이고, 0이면 `(`부터 다음 `)`까지입니다. 두 값 모두 생략할 수 있습니다.
+- 같은 `ID`·`Len`인 임티는 한 item으로 묶여 `at` 배열에 오름차순으로 들어가고, `total_item`은 임티 개수, `total_len`은 `Len`×개수 합계로 채웁니다.
+- `At`·`Len`은 안드로이드 `String`과 같은 UTF-16 코드 유닛 기준입니다(이모지 하나가 2글자).
+- 한 메시지에 150개까지 보낼 수 있습니다.
+
+- 본문이 비었거나 임티가 하나도 없거나 150개를 넘으면 보내지 않고 오류를 돌려줍니다.
+- `ID`가 `숫자_숫자`가 아니면 거부합니다.
+- `At`이 음수거나 본문의 `(` 개수보다 크거나 이미 다른 임티가 쓴 자리면 거부합니다.
+- `Len`이 음수거나 자리 길이가 1~12를 벗어나거나 본문 끝을 넘으면, `)` 없는 `(`이면 거부합니다.
 - adb 공유 인텐트(`text/plain`)를 쓰므로 `adb`가 필요합니다.
 
 ### 프로필

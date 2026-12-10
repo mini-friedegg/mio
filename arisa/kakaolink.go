@@ -32,7 +32,6 @@ const (
 )
 
 var (
-	ErrKakaoLinkNotInitialized   = errors.New("arisa: kakaolink is not initialized")
 	ErrKakaoLinkLogin            = errors.New("arisa: kakaolink login failed")
 	ErrKakaoLink2FA              = errors.New("arisa: kakaolink two-factor authentication failed")
 	ErrKakaoLinkReceiverNotFound = errors.New("arisa: kakaolink receiver not found")
@@ -101,11 +100,10 @@ type KakaoLink struct {
 	appKey string
 	origin string
 
-	mu        sync.Mutex
 	sendMu    sync.Mutex
 	sessionMu sync.RWMutex
-	ready     bool
-	http      *http.Client
+	http       *http.Client
+	sharerBase string
 }
 
 func (c *Client) KakaoLink(appKey, origin string) *KakaoLink {
@@ -136,6 +134,33 @@ func (c *Client) kakaoLink(appKey, origin string) *KakaoLink {
 	return k
 }
 
+func (k *KakaoLink) hasSharerSession() bool {
+	k.sessionMu.Lock()
+	session := k.http
+	k.sessionMu.Unlock()
+	if session == nil || session.Jar == nil {
+		return false
+	}
+	u, _ := url.Parse("https://sharer.kakao.com/")
+	for _, c := range session.Jar.Cookies(u) {
+		if c.Name == "_kawlt" && c.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func kakaoLinkStatusOK(status int) bool {
+	return status >= 200 && status < 400
+}
+
+func (k *KakaoLink) sharerURL(path string) string {
+	if k != nil && k.sharerBase != "" {
+		return strings.TrimRight(k.sharerBase, "/") + path
+	}
+	return "https://sharer.kakao.com" + path
+}
+
 func (k *KakaoLink) resetSession() {
 	jar, _ := cookiejar.New(nil)
 	session := &http.Client{Jar: jar, Timeout: 60 * time.Second}
@@ -144,34 +169,9 @@ func (k *KakaoLink) resetSession() {
 	k.sessionMu.Unlock()
 }
 
-func (k *KakaoLink) Init(ctx context.Context) error {
-	if k == nil {
-		return fmt.Errorf("arisa: kakaolink is nil")
-	}
-	ctx = orBackground(ctx)
-
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.ready {
-		return nil
-	}
-	if err := k.login(ctx); err != nil {
-		return err
-	}
-	k.ready = true
-	return nil
-}
-
 func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
-	}
-
-	k.mu.Lock()
-	ready := k.ready
-	k.mu.Unlock()
-	if !ready {
-		return ErrKakaoLinkNotInitialized
 	}
 
 	cfg := kakaoLinkSendConfig{
@@ -217,9 +217,6 @@ func (ch *Channel) SendKakaoLink(ctx context.Context, appKey, origin string, tem
 	ctx, cancel := context.WithTimeout(orBackground(ctx), kakaoLinkTimeout)
 	defer cancel()
 	k := ch.client.kakaoLink(appKey, origin)
-	if err := k.Init(ctx); err != nil {
-		return err
-	}
 	return k.Send(ctx, ch.Name, templateID, templateArgs, opts...)
 }
 
@@ -260,25 +257,15 @@ func findKakaoLinkReceiver(name string, picker *kakaoLinkPickerData, cfg kakaoLi
 	return nil, fmt.Errorf("%w: %s", ErrKakaoLinkReceiverNotFound, name)
 }
 
-func (k *KakaoLink) login(ctx context.Context) error {
-	if k.client == nil {
-		return fmt.Errorf("%w: arisa client is not initialized", ErrKakaoLinkLogin)
-	}
+func (k *KakaoLink) fetchTgtToken(ctx context.Context) (string, error) {
 	cred, err := k.client.GetCredential(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
+		return "", fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
 	}
-	authorization := cred.Authorization
-	if authorization == "" {
-		authorization = cred.AccessToken + "-" + cred.DeviceUUID
+	if cred == nil || cred.AccessToken == "" || cred.DeviceUUID == "" {
+		return "", fmt.Errorf("%w: credential is incomplete", ErrKakaoLinkLogin)
 	}
-
-	k.resetSession()
-	tgtToken, err := k.getTgtToken(ctx, authorization)
-	if err != nil {
-		return err
-	}
-	return k.submitTgtToken(ctx, tgtToken)
+	return k.getTgtToken(ctx, cred.AccessToken+"-"+cred.DeviceUUID)
 }
 
 func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (string, error) {
@@ -312,20 +299,6 @@ func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (stri
 	return res.Token, nil
 }
 
-func (k *KakaoLink) submitTgtToken(ctx context.Context, tgtToken string) error {
-	headers := k.webHeaders()
-	headers["ka-tgt"] = tgtToken
-
-	_, _, status, err := k.request(ctx, http.MethodGet, "https://e.kakao.com", nil, nil, headers, 10)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
-	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("%w: tgt submit status %d", ErrKakaoLinkLogin, status)
-	}
-	return nil
-}
-
 func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templateID int64, templateArgs map[string]any) (*kakaoLinkPickerData, error) {
 	if templateArgs == nil {
 		templateArgs = map[string]any{}
@@ -345,11 +318,18 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	form.Set("validation_action", "custom")
 	form.Set("validation_params", string(validation))
 
-	body, finalURL, status, err := k.request(ctx, http.MethodPost, "https://sharer.kakao.com/picker/link", form, nil, k.webHeaders(), 20)
+	postHeaders := k.webHeaders()
+	if !k.hasSharerSession() && k.client != nil && k.client.rpc != nil {
+		if tgtToken, err := k.fetchTgtToken(ctx); err == nil && tgtToken != "" {
+			postHeaders["ka-tgt"] = tgtToken
+		}
+	}
+
+	body, finalURL, status, err := k.request(ctx, http.MethodPost, k.sharerURL("/picker/link"), form, nil, postHeaders, 20)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 	}
-	if status >= 400 {
+	if !kakaoLinkStatusOK(status) {
 		return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
 	}
 
@@ -358,14 +338,18 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		if continueURL == "" {
 			return nil, fmt.Errorf("%w: login redirect without continue url", ErrKakaoLinkLogin)
 		}
-		if err := k.login(ctx); err != nil {
+		tgtToken, err := k.fetchTgtToken(ctx)
+		if err != nil {
 			return nil, err
 		}
-		body, finalURL, status, err = k.request(ctx, http.MethodGet, continueURL, nil, nil, k.webHeaders(), 20)
+		k.resetSession()
+		renderHeaders := k.webHeaders()
+		renderHeaders["ka-tgt"] = tgtToken
+		body, finalURL, status, err = k.request(ctx, http.MethodGet, continueURL, nil, nil, renderHeaders, 20)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 		}
-		if status >= 400 {
+		if !kakaoLinkStatusOK(status) {
 			return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
 		}
 	}
@@ -379,7 +363,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 		}
-		if status >= 400 {
+		if !kakaoLinkStatusOK(status) {
 			return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
 		}
 	}
@@ -474,7 +458,7 @@ func (k *KakaoLink) solveTwoFactorAuth(ctx context.Context, html string) (string
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrKakaoLink2FA, err)
 	}
-	if status >= 400 {
+	if !kakaoLinkStatusOK(status) {
 		return "", fmt.Errorf("%w: poll status %d", ErrKakaoLink2FA, status)
 	}
 	var poll struct {
@@ -542,7 +526,7 @@ func (k *KakaoLink) confirmToken(ctx context.Context, twoFactorToken string) err
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKakaoLink2FA, err)
 	}
-	if status >= 400 {
+	if !kakaoLinkStatusOK(status) {
 		return fmt.Errorf("%w: confirm status %d", ErrKakaoLink2FA, status)
 	}
 	var confirmed struct {
@@ -587,11 +571,11 @@ func (k *KakaoLink) sendPicker(ctx context.Context, appKey, shortKey, checksum, 
 	form.Set("_csrf", csrf)
 	form.Set("receiver", encoded)
 
-	_, _, status, err := k.request(ctx, http.MethodPost, "https://sharer.kakao.com/picker/send", form, nil, k.webHeaders(), 0)
+	_, _, status, err := k.request(ctx, http.MethodPost, k.sharerURL("/picker/send"), form, nil, k.webHeaders(), 0)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 	}
-	if status < 200 || status >= 300 {
+	if !kakaoLinkStatusOK(status) {
 		return fmt.Errorf("%w: status %d", ErrKakaoLinkSend, status)
 	}
 	return nil

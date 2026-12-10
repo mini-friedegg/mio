@@ -9,9 +9,12 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	jsonv2 "encoding/json/v2"
 )
@@ -478,9 +481,22 @@ func (b *Bot) ReplyLocation[T Target](ctx context.Context, target T, loc Locatio
 	})
 }
 
+const (
+	maxMiniEmojis   = 150
+	minMiniEmojiLen = 1
+	maxMiniEmojiLen = 12
+)
+
+var miniEmojiIDPattern = regexp.MustCompile(`^\d+_\d+$`)
+
 type MiniEmoji struct {
 	ID  string
-	At  []int
+	At  int
+	Len int
+}
+
+type miniEmojiKey struct {
+	ID  string
 	Len int
 }
 
@@ -500,24 +516,6 @@ type miniEmojiAttachment struct {
 	Emojis miniEmojiBody `json:"emojis"`
 }
 
-func (e MiniEmoji) validate() error {
-	if strings.TrimSpace(e.ID) == "" {
-		return errors.New("arisa: mini emoji id is empty")
-	}
-	if len(e.At) == 0 {
-		return errors.New("arisa: mini emoji needs at least one at position")
-	}
-	for _, at := range e.At {
-		if at < 0 {
-			return fmt.Errorf("arisa: mini emoji at %d is negative", at)
-		}
-	}
-	if e.Len <= 0 {
-		return fmt.Errorf("arisa: mini emoji len %d must be positive", e.Len)
-	}
-	return nil
-}
-
 func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("arisa: mini emoji message is empty")
@@ -525,19 +523,85 @@ func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
 	if len(emojis) == 0 {
 		return "", errors.New("arisa: mini emoji message needs at least one emoji")
 	}
-	items := make([]miniEmojiItem, 0, len(emojis))
-	total := 0
-	for _, emoji := range emojis {
-		if err := emoji.validate(); err != nil {
-			return "", err
+	if len(emojis) > maxMiniEmojis {
+		return "", fmt.Errorf("arisa: kakaotalk takes at most %d mini emojis in a message, not %d", maxMiniEmojis, len(emojis))
+	}
+	units := utf16.Encode([]rune(text))
+	opens := make([]int, 0, 4)
+	for i, unit := range units {
+		if unit == '(' {
+			opens = append(opens, i)
 		}
-		total += emoji.Len * len(emoji.At)
-		items = append(items, miniEmojiItem{At: emoji.At, ID: emoji.ID, Len: emoji.Len})
+	}
+	taken := make(map[int]bool, len(emojis))
+	order := make([]miniEmojiKey, 0, len(emojis))
+	byKey := make(map[miniEmojiKey][]int, len(emojis))
+	next := 1
+	for _, emoji := range emojis {
+		id := strings.TrimSpace(emoji.ID)
+		if !miniEmojiIDPattern.MatchString(id) {
+			return "", fmt.Errorf("arisa: mini emoji id %q is not \"<item code>_<number>\", such as \"1234567_1\"", emoji.ID)
+		}
+		if emoji.At < 0 {
+			return "", fmt.Errorf("arisa: mini emoji at %d is negative", emoji.At)
+		}
+		if emoji.Len < 0 {
+			return "", fmt.Errorf("arisa: mini emoji len %d is negative", emoji.Len)
+		}
+		ordinal := emoji.At
+		if ordinal == 0 {
+			for taken[next] {
+				next++
+			}
+			ordinal = next
+		}
+		if ordinal < 1 || ordinal > len(opens) {
+			if emoji.At == 0 {
+				return "", fmt.Errorf("arisa: no placeholder left for mini emoji %q: the text has %d '('", id, len(opens))
+			}
+			return "", fmt.Errorf("arisa: mini emoji %q is at the %dth '(', but the text has %d", id, emoji.At, len(opens))
+		}
+		if taken[ordinal] {
+			return "", fmt.Errorf("arisa: two mini emojis are at the %dth '('", ordinal)
+		}
+		taken[ordinal] = true
+		start := opens[ordinal-1]
+		length := emoji.Len
+		if length == 0 {
+			close := -1
+			for i := start + 1; i < len(units); i++ {
+				if units[i] == ')' {
+					close = i
+					break
+				}
+			}
+			if close < 0 {
+				return "", fmt.Errorf("arisa: the placeholder at the %dth '(' has no ')'", ordinal)
+			}
+			length = close - start + 1
+		}
+		if length < minMiniEmojiLen || length > maxMiniEmojiLen || start+length > len(units) {
+			return "", fmt.Errorf("arisa: the placeholder of mini emoji %q is %d characters; kakaotalk takes %d to %d, within the text", id, length, minMiniEmojiLen, maxMiniEmojiLen)
+		}
+		key := miniEmojiKey{ID: id, Len: length}
+		if _, ok := byKey[key]; !ok {
+			order = append(order, key)
+		}
+		byKey[key] = append(byKey[key], ordinal)
+	}
+	items := make([]miniEmojiItem, 0, len(order))
+	totalItem, totalLen := 0, 0
+	for _, key := range order {
+		at := byKey[key]
+		sort.Ints(at)
+		totalItem += len(at)
+		totalLen += key.Len * len(at)
+		items = append(items, miniEmojiItem{At: at, ID: key.ID, Len: key.Len})
 	}
 	raw, err := jsonv2.Marshal(miniEmojiAttachment{Emojis: miniEmojiBody{
 		Items:     items,
-		TotalItem: len(items),
-		TotalLen:  total,
+		TotalItem: totalItem,
+		TotalLen:  totalLen,
 	}}, jsonMarshalOptions)
 	if err != nil {
 		return "", err

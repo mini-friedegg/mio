@@ -129,6 +129,7 @@ type Channel struct {
 	ActiveMemberIDs    []int64
 	UnreadCount        int
 	IsHint             bool
+	IsWarehouse        bool
 	LastReadLogID      int64
 	ActiveMembersCount int
 	Meta               []any
@@ -430,23 +431,10 @@ func (m *MessageEvent) IsMention() bool {
 	if m == nil || len(m.Attachment) == 0 {
 		return false
 	}
-	if attachmentBool(m.Attachment["all_mention"]) || attachmentBool(m.Attachment["allMention"]) {
+	if jsonBool(m.Attachment["all_mention"]) || jsonBool(m.Attachment["allMention"]) {
 		return true
 	}
 	return len(m.MentionIDs()) > 0
-}
-
-func attachmentBool(v any) bool {
-	switch value := v.(type) {
-	case bool:
-		return value
-	case string:
-		return value == "true" || value == "1"
-	case JSONNumber:
-		n, err := value.Int64()
-		return err == nil && n != 0
-	}
-	return false
 }
 
 type FeedEvent struct {

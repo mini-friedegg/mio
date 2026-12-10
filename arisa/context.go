@@ -563,7 +563,7 @@ func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
 		return
 	}
 	att := c.Raw.Attachment
-	if len(att) == 0 || !attachmentBool(att["sd"]) {
+	if len(att) == 0 || !jsonBool(att["sd"]) {
 		return
 	}
 	size := int(toInt64(att["s"]))

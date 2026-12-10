@@ -55,6 +55,9 @@ type (
 	User           = arisa.User
 	Channel        = arisa.Channel
 	Member         = arisa.Member
+	Notice         = arisa.Notice
+	PinnedNotice   = arisa.PinnedNotice
+	OpenLink       = arisa.OpenLink
 	MessageEvent   = arisa.MessageEvent
 	FeedEvent      = arisa.FeedEvent
 	Event          = arisa.Event
@@ -121,7 +124,6 @@ var (
 	ErrEmptyTarget      = arisa.ErrEmptyTarget
 	ErrChannelNotFound  = arisa.ErrChannelNotFound
 
-	ErrKakaoLinkNotInitialized   = arisa.ErrKakaoLinkNotInitialized
 	ErrKakaoLinkLogin            = arisa.ErrKakaoLinkLogin
 	ErrKakaoLink2FA              = arisa.ErrKakaoLink2FA
 	ErrKakaoLinkReceiverNotFound = arisa.ErrKakaoLinkReceiverNotFound

@@ -70,7 +70,7 @@ func (ch *Channel) IsOpenMultiChat() bool { return ch != nil && ch.Type == "OM" 
 func (ch *Channel) IsOpenDirectChat() bool { return ch != nil && ch.Type == "OD" }
 
 func (ch *Channel) IsTeamChat() bool {
-	return ch != nil && (ch.Type == "TeamChat" || ch.Type == "TM")
+	return ch != nil && (ch.Type == "TeamChat" || ch.Type == "TM" || ch.IsWarehouse)
 }
 
 func (ch *Channel) IsGroupChat() bool { return ch.IsMultiChat() || ch.IsTeamChat() }
