@@ -36,7 +36,6 @@ type PinnedNotice struct {
 	WebLink   string
 }
 
-// GetNotices 는 현재 공지와 지난 공지를 합쳐서 돌려준다.
 func (ch *Channel) GetNotices(ctx context.Context) ([]Notice, error) {
 	current, err := listTalkboardNotices(ctx, ch, talkboardNoticePath)
 	if err != nil {
@@ -181,7 +180,6 @@ func docText(node map[string]any, b *strings.Builder) {
 	}
 }
 
-// GetNotice 는 글 하나의 공지를 가져온다.
 func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error) {
 	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Notice, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
@@ -206,7 +204,6 @@ func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error
 	})
 }
 
-// GetNoticeAuthors 는 글 본문의 조각별 작성자를 조회한다.
 func (ch *Channel) GetNoticeAuthors(ctx context.Context, postID string) ([]NoticeAuthor, error) {
 	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]NoticeAuthor, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
@@ -284,7 +281,6 @@ func (ch *Channel) GetNoticeAuthors(ctx context.Context, postID string) ([]Notic
 	})
 }
 
-// GetPinnedNotices 는 상단 고정 공지를 톡보드 웹 API 에서 읽는다.
 func (ch *Channel) GetPinnedNotices(ctx context.Context) ([]PinnedNotice, error) {
 	notices, err := listTalkboardNotices(ctx, ch, talkboardNoticePath)
 	if err != nil {
@@ -304,7 +300,6 @@ func (ch *Channel) GetPinnedNotices(ctx context.Context) ([]PinnedNotice, error)
 	return pins, nil
 }
 
-// GetNotice 는 방과 글 id 로 공지 하나를 조회한다.
 func (b *Bot) GetNotice(ctx context.Context, chatID int64, postID string) (*Notice, error) {
 	ch, err := b.GetChannel(ctx, chatID)
 	if err != nil {
@@ -313,7 +308,6 @@ func (b *Bot) GetNotice(ctx context.Context, chatID int64, postID string) (*Noti
 	return ch.GetNotice(ctx, postID)
 }
 
-// GetNoticeAuthors 는 방과 글 id 로 본문 조각별 작성자를 조회한다.
 func (b *Bot) GetNoticeAuthors(ctx context.Context, chatID int64, postID string) ([]NoticeAuthor, error) {
 	ch, err := b.GetChannel(ctx, chatID)
 	if err != nil {
@@ -322,7 +316,6 @@ func (b *Bot) GetNoticeAuthors(ctx context.Context, chatID int64, postID string)
 	return ch.GetNoticeAuthors(ctx, postID)
 }
 
-// GetNotices 는 채널을 먼저 찾아 공지를 조회한다.
 func (b *Bot) GetNotices[T Target](ctx context.Context, target T) ([]Notice, error) {
 	ch, err := b.GetChannel(ctx, target)
 	if err != nil {
@@ -331,7 +324,6 @@ func (b *Bot) GetNotices[T Target](ctx context.Context, target T) ([]Notice, err
 	return ch.GetNotices(ctx)
 }
 
-// GetPinnedNotices 는 채널을 먼저 찾아 상단 고정 공지를 조회한다.
 func (b *Bot) GetPinnedNotices[T Target](ctx context.Context, target T) ([]PinnedNotice, error) {
 	ch, err := b.GetChannel(ctx, target)
 	if err != nil {

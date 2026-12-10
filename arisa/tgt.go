@@ -25,7 +25,6 @@ const (
 	tgtUserAgent = "KT/" + KakaoLinkTalkVersion + " An/14 ko"
 )
 
-// ErrTGT reports a failed TGT issue.
 var ErrTGT = errors.New("cannot get tgt")
 
 func (c *Client) getTGT(ctx context.Context) (string, error) {

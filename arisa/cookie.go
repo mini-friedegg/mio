@@ -25,7 +25,6 @@ const (
 		"AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.134 Mobile Safari/537.36"
 )
 
-// ErrWebSession reports that no usable web session is available.
 var ErrWebSession = errors.New("web session unavailable")
 
 func (c *Client) webHTTP() *http.Client {
@@ -97,7 +96,6 @@ func (c *Client) bootstrapWebSession(ctx context.Context, tgt string) error {
 	return nil
 }
 
-// GetWebCookies returns the .kakao.com session cookies shared by kakaolink and talkboard.
 func (b *Bot) GetWebCookies(ctx context.Context) ([]*http.Cookie, error) {
 	if b == nil || b.client == nil {
 		return nil, ErrNoClient

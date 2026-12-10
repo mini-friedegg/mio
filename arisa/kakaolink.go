@@ -1,7 +1,5 @@
 package arisa
 
-// KakaoLink client implemented referencing https://github.com/huni-ee/nazu
-
 import (
 	"context"
 	"crypto/rand"
@@ -130,9 +128,6 @@ func (c *Client) kakaoLink(appKey, origin string) *KakaoLink {
 	return k
 }
 
-// hasSharerSession 은 Client.web jar 의 _kawlt 를 본다.
-// 세션이 없을 때만 TGT 를 ka-tgt 로 붙여 picker/link 를 부르고,
-// 그 응답의 Set-Cookie 가 같은 jar 에 심긴다(톡보드와 공유).
 func (k *KakaoLink) hasSharerSession() bool {
 	if k.client == nil {
 		return false
@@ -192,7 +187,6 @@ func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID in
 
 	picker, err := k.getPickerData(ctx, k.appKey, k.getKa(k.origin), templateID, templateArgs)
 	if errors.Is(err, ErrKakaoLinkUnauthorized) {
-		// 세션이 죽었으면 한 번만 새로 만들고 재시도한다.
 		k.resetSession()
 		picker, err = k.getPickerData(ctx, k.appKey, k.getKa(k.origin), templateID, templateArgs)
 	}

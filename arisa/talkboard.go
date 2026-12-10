@@ -62,7 +62,6 @@ func talkboardGet(ctx context.Context, c *Client, rawURL string) ([]byte, error)
 	return body, nil
 }
 
-// ShareNotice 는 톡보드 글을 방에 공유한다.
 func (ch *Channel) ShareNotice(ctx context.Context, postID string) error {
 	postID = strings.TrimSpace(postID)
 	if postID == "" {
