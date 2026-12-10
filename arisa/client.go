@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,6 +80,9 @@ type Client struct {
 
 	linkIDs      linkIDCache[int64]
 	profileLinks linkIDCache[[2]int64]
+
+	webMu sync.Mutex
+	web   *http.Client
 }
 
 func defaultDialOptions() []grpc.DialOption {

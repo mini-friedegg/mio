@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strconv"
 	"strings"
@@ -100,16 +99,12 @@ type KakaoLink struct {
 	appKey string
 	origin string
 
-	sendMu    sync.Mutex
-	sessionMu sync.RWMutex
-	http       *http.Client
+	sendMu     sync.Mutex
 	sharerBase string
 }
 
 func (c *Client) KakaoLink(appKey, origin string) *KakaoLink {
-	k := &KakaoLink{client: c, appKey: appKey, origin: origin}
-	k.resetSession()
-	return k
+	return &KakaoLink{client: c, appKey: appKey, origin: origin}
 }
 
 func (b *Bot) KakaoLink(appKey, origin string) *KakaoLink {
@@ -134,10 +129,14 @@ func (c *Client) kakaoLink(appKey, origin string) *KakaoLink {
 	return k
 }
 
+// hasSharerSession 은 Client.web jar 의 _kawlt 를 본다.
+// 세션이 없을 때만 TGT 를 ka-tgt 로 붙여 picker/link 를 부르고,
+// 그 응답의 Set-Cookie 가 같은 jar 에 심긴다(톡보드와 공유).
 func (k *KakaoLink) hasSharerSession() bool {
-	k.sessionMu.Lock()
-	session := k.http
-	k.sessionMu.Unlock()
+	if k.client == nil {
+		return false
+	}
+	session := k.client.webHTTP()
 	if session == nil || session.Jar == nil {
 		return false
 	}
@@ -162,11 +161,9 @@ func (k *KakaoLink) sharerURL(path string) string {
 }
 
 func (k *KakaoLink) resetSession() {
-	jar, _ := cookiejar.New(nil)
-	session := &http.Client{Jar: jar, Timeout: 60 * time.Second}
-	k.sessionMu.Lock()
-	k.http = session
-	k.sessionMu.Unlock()
+	if k.client != nil {
+		k.client.resetWebSession()
+	}
 }
 
 func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
@@ -257,48 +254,6 @@ func findKakaoLinkReceiver(name string, picker *kakaoLinkPickerData, cfg kakaoLi
 	return nil, fmt.Errorf("%w: %s", ErrKakaoLinkReceiverNotFound, name)
 }
 
-func (k *KakaoLink) fetchTgtToken(ctx context.Context) (string, error) {
-	cred, err := k.client.GetCredential(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
-	}
-	if cred == nil || cred.AccessToken == "" || cred.DeviceUUID == "" {
-		return "", fmt.Errorf("%w: credential is incomplete", ErrKakaoLinkLogin)
-	}
-	return k.getTgtToken(ctx, cred.AccessToken+"-"+cred.DeviceUUID)
-}
-
-func (k *KakaoLink) getTgtToken(ctx context.Context, authorization string) (string, error) {
-	form := url.Values{}
-	form.Set("key_type", "talk_session_info")
-	form.Set("key", authorization)
-	form.Set("referer", "talk")
-
-	headers := map[string]string{
-		"A":             "android/" + KakaoLinkTalkVersion + "/ko",
-		"C":             newUUID(),
-		"User-Agent":    "KT/" + KakaoLinkTalkVersion + " An/14 ko",
-		"Authorization": authorization,
-	}
-
-	body, _, _, err := k.request(ctx, http.MethodPost, "https://api-account.kakao.com/v1/auth/tgt", form, nil, headers, 0)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
-	}
-
-	var res struct {
-		Code  int    `json:"code"`
-		Token string `json:"token"`
-	}
-	if err := jsonv2.Unmarshal(body, &res, jsonUnmarshalOptions); err != nil {
-		return "", fmt.Errorf("%w: decode tgt response: %w", ErrKakaoLinkLogin, err)
-	}
-	if res.Code != 0 || res.Token == "" {
-		return "", fmt.Errorf("%w: tgt code %d", ErrKakaoLinkLogin, res.Code)
-	}
-	return res.Token, nil
-}
-
 func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templateID int64, templateArgs map[string]any) (*kakaoLinkPickerData, error) {
 	if templateArgs == nil {
 		templateArgs = map[string]any{}
@@ -320,7 +275,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 
 	postHeaders := k.webHeaders()
 	if !k.hasSharerSession() && k.client != nil && k.client.rpc != nil {
-		if tgtToken, err := k.fetchTgtToken(ctx); err == nil && tgtToken != "" {
+		if tgtToken, err := k.client.getTGT(ctx); err == nil && tgtToken != "" {
 			postHeaders["ka-tgt"] = tgtToken
 		}
 	}
@@ -338,9 +293,9 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 		if continueURL == "" {
 			return nil, fmt.Errorf("%w: login redirect without continue url", ErrKakaoLinkLogin)
 		}
-		tgtToken, err := k.fetchTgtToken(ctx)
+		tgtToken, err := k.client.getTGT(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrKakaoLinkLogin, err)
 		}
 		k.resetSession()
 		renderHeaders := k.webHeaders()
@@ -605,11 +560,9 @@ func (k *KakaoLink) request(ctx context.Context, method, rawURL string, form url
 	}
 
 	client := http.Client{Timeout: 60 * time.Second}
-	k.sessionMu.RLock()
-	if k.http != nil {
-		client = *k.http
+	if k.client != nil {
+		client = *k.client.webHTTP()
 	}
-	k.sessionMu.RUnlock()
 	finalURL := req.URL
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		finalURL = r.URL
