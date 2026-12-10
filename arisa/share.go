@@ -133,7 +133,7 @@ func adbSerial(ctx context.Context, path, explicit string) (string, error) {
 		return "", err
 	}
 	if len(serials) == 0 {
-		return "", errors.New("arisa: cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
+		return "", errors.New("cannot send message: no online adb device connected (ensure an Android device or emulator is connected and authorized)")
 	}
 	if len(serials) > 1 {
 		return "", fmt.Errorf("arisa: cannot send message: %d adb devices are connected (%s), so the target is ambiguous; set WithADBSerial or ADB_SERIAL", len(serials), strings.Join(serials, ", "))
@@ -317,7 +317,7 @@ func sendMarkdown(ctx context.Context, serial string, channelID int64, markdown 
 func sendRawMarkdown(ctx context.Context, serial string, channelID int64, text string, rich RichText) error {
 	return sendShare(ctx, serial, channelID, func() (string, error) {
 		if strings.TrimSpace(text) == "" {
-			return "", errors.New("arisa: markdown message is empty")
+			return "", errors.New("markdown message is empty")
 		}
 		return richTextJSON(rich), nil
 	}, textScript(text))
@@ -432,7 +432,7 @@ type locationAttachment struct {
 
 func (loc Location) validate() error {
 	if math.IsNaN(loc.Lat) || math.IsNaN(loc.Lon) || math.IsInf(loc.Lat, 0) || math.IsInf(loc.Lon, 0) {
-		return errors.New("arisa: location coordinates must be finite numbers")
+		return errors.New("location coordinates must be finite numbers")
 	}
 	if loc.Lat < -90 || loc.Lat > 90 {
 		return fmt.Errorf("arisa: location latitude %v is out of range", loc.Lat)
@@ -441,7 +441,7 @@ func (loc Location) validate() error {
 		return fmt.Errorf("arisa: location longitude %v is out of range", loc.Lon)
 	}
 	if loc.Lat == 0 && loc.Lon == 0 && strings.TrimSpace(loc.Title) == "" && strings.TrimSpace(loc.Address) == "" {
-		return errors.New("arisa: location is empty")
+		return errors.New("location is empty")
 	}
 	return nil
 }
@@ -518,10 +518,10 @@ type miniEmojiAttachment struct {
 
 func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", errors.New("arisa: mini emoji message is empty")
+		return "", errors.New("mini emoji message is empty")
 	}
 	if len(emojis) == 0 {
-		return "", errors.New("arisa: mini emoji message needs at least one emoji")
+		return "", errors.New("mini emoji message needs at least one emoji")
 	}
 	if len(emojis) > maxMiniEmojis {
 		return "", fmt.Errorf("arisa: kakaotalk takes at most %d mini emojis in a message, not %d", maxMiniEmojis, len(emojis))
@@ -653,7 +653,7 @@ type profileAttachment struct {
 func (p ProfileCard) validate() (int64, error) {
 	id := strings.TrimSpace(p.UserID)
 	if id == "" {
-		return 0, errors.New("arisa: profile userId is empty")
+		return 0, errors.New("profile userId is empty")
 	}
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
@@ -663,7 +663,7 @@ func (p ProfileCard) validate() (int64, error) {
 		return 0, fmt.Errorf("arisa: profile userId %d must be positive", number)
 	}
 	if strings.TrimSpace(p.NickName) == "" {
-		return 0, errors.New("arisa: profile nickName is empty")
+		return 0, errors.New("profile nickName is empty")
 	}
 	return number, nil
 }
@@ -728,7 +728,7 @@ type Contact struct {
 
 func (ct Contact) validate() error {
 	if ct.empty() {
-		return errors.New("arisa: contact is empty")
+		return errors.New("contact is empty")
 	}
 	return nil
 }

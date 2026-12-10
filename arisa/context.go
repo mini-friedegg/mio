@@ -823,7 +823,7 @@ func readLongText(ctx context.Context, path, serial, file string, size int) ([]b
 		return nil, err
 	}
 	if len(output) == 0 {
-		return nil, errors.New("arisa: long text is empty")
+		return nil, errors.New("long text is empty")
 	}
 	if size > 0 && len(output) != size {
 		return nil, fmt.Errorf("arisa: long text %s holds %d bytes, expected %d", file, len(output), size)

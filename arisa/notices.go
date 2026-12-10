@@ -2,20 +2,19 @@ package arisa
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
-	"io"
-	"net/http"
-	"net/url"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
 
-const (
-	roomNoticeQuery       = "SELECT moim_meta FROM chat_rooms WHERE id = ?"
-	roomPinnedNoticeQuery = "SELECT pins FROM db2.talk_board_notices WHERE chat_id = ?"
-	roomNoticeKind        = 1
-	moimPostBaseURL       = "https://talkmoim-api.kakao.com/posts/"
-)
+var ErrNoticeNotFound = errors.New("notice not found")
+
+type NoticeAuthor struct {
+	Text   string
+	Author string
+	Role   string
+}
 
 type Notice struct {
 	ChannelID int64
@@ -23,11 +22,10 @@ type Notice struct {
 	Type      string
 	Text      string
 	JSONText  string
-	OwnerID   int64
-	SetterID  int64
+	Author    string
+	PinnedBy  string
 	CreatedAt time.Time
-	IsNotice  bool
-	Thumbnail string
+	Pinned    bool
 }
 
 type PinnedNotice struct {
@@ -38,133 +36,306 @@ type PinnedNotice struct {
 	WebLink   string
 }
 
+// GetNotices 는 현재 공지와 지난 공지를 합쳐서 돌려준다.
 func (ch *Channel) GetNotices(ctx context.Context) ([]Notice, error) {
+	current, err := listTalkboardNotices(ctx, ch, talkboardNoticePath)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(current))
+	for _, n := range current {
+		seen[n.PostID] = true
+	}
+	last, err := listTalkboardNotices(ctx, ch, talkboardNoticeHistoryPath)
+	if err != nil {
+		return current, nil
+	}
+	for _, n := range last {
+		if n.PostID != "" && seen[n.PostID] {
+			continue
+		}
+		current = append(current, n)
+	}
+	return current, nil
+}
+
+func listTalkboardNotices(ctx context.Context, ch *Channel, path string) ([]Notice, error) {
 	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]Notice, error) {
-		rows, err := c.rawQuery(ctx, roomNoticeQuery, 1, ch.ID)
-		if err != nil || len(rows) == 0 {
+		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
-		items := jsonArray(decodeJSONValue(rowString(rows[0], "moim_meta")))
-		notices := make([]Notice, 0, len(items))
-		for _, item := range items {
-			entry := jsonObject(item)
-			if entry == nil || toInt64(entry["t"]) != roomNoticeKind {
-				continue
-			}
-			if notice, ok := roomNoticeOf(ch.ID, jsonString(entry["ct"])); ok {
-				hydrateNotice(ctx, c, &notice)
-				notices = append(notices, notice)
-			}
+		notices, err := fetchNoticePins(ctx, c, ch.ID, path)
+		if err != nil {
+			return nil, err
 		}
+		fillNoticeText(ctx, c, ch.ID, notices)
 		return notices, nil
 	})
 }
 
-func hydrateNotice(ctx context.Context, c *Client, n *Notice) {
-	if c == nil || n == nil || n.PostID == "" {
-		return
-	}
-	cred, err := c.GetCredential(ctx)
-	if err != nil || cred == nil || cred.AccessToken == "" || cred.DeviceUUID == "" {
-		return
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, moimPostBaseURL+url.PathEscape(n.PostID), nil)
+func fetchNoticePins(ctx context.Context, c *Client, chatID int64, path string) ([]Notice, error) {
+	body, err := talkboardGet(ctx, c, fmt.Sprintf(path, chatID))
 	if err != nil {
-		return
+		return nil, err
 	}
-	req.Header.Set("Authorization", cred.AccessToken+"-"+cred.DeviceUUID)
-	req.Header.Set("A", "android/"+KakaoLinkTalkVersion+"/ko")
-	req.Header.Set("User-Agent", "KT/"+KakaoLinkTalkVersion+" An/14 ko")
-
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return
+	root := jsonObject(decodeJSONValue(string(body)))
+	if root == nil {
+		return nil, nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
+	list := jsonArray(root["pins"])
+	if list == nil {
+		list = jsonArray(root["items"])
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return
-	}
-	var post struct {
-		Content string `json:"content"`
-	}
-	if err := jsonv2.Unmarshal(body, &post, jsonUnmarshalOptions); err != nil || post.Content == "" {
-		return
-	}
-	n.JSONText = post.Content
-	if full := pinnedText(decodeJSONValue(post.Content)); full != "" {
-		n.Text = full
-	}
-}
-
-func (ch *Channel) GetPinnedNotices(ctx context.Context) ([]PinnedNotice, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]PinnedNotice, error) {
-		rows, err := c.rawQuery(ctx, roomPinnedNoticeQuery, 1, ch.ID)
-		if err != nil || len(rows) == 0 {
-			return nil, err
-		}
-		var pins []PinnedNotice
-		for _, row := range rows {
-			for _, item := range jsonArray(decodeJSONValue(rowString(row, "pins"))) {
-				entry := jsonObject(item)
-				if entry == nil {
-					continue
-				}
-				pins = append(pins, PinnedNotice{
-					ChannelID: ch.ID,
-					PinID:     jsonString(entry["pinId"]),
-					Type:      jsonString(entry["type"]),
-					Text:      pinnedText(entry["content"]),
-					WebLink:   jsonString(entry["webLink"]),
-				})
-			}
-		}
-		return pins, nil
-	})
-}
-
-func roomNoticeOf(channelID int64, encoded string) (Notice, bool) {
-	board := jsonObject(decodeJSONValue(encoded))
-	if board == nil {
-		return Notice{}, false
-	}
-	return Notice{
-		ChannelID: channelID,
-		PostID:    jsonString(board["id"]),
-		Type:      jsonString(board["type"]),
-		Text:      jsonString(board["content"]),
-		JSONText:  jsonString(board["json_content"]),
-		OwnerID:   toInt64(board["owner_id"]),
-		SetterID:  toInt64(board["notice_setter_id"]),
-		CreatedAt: timeFromRFC3339(jsonString(board["created_at"])),
-		IsNotice:  jsonBool(board["notice"]),
-		Thumbnail: jsonString(board["thumbnail"]),
-	}, true
-}
-
-func pinnedText(content any) string {
-	parts := jsonArray(content)
-	if len(parts) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, part := range parts {
-		entry := jsonObject(part)
+	notices := make([]Notice, 0, len(list))
+	for _, item := range list {
+		entry := jsonObject(item)
 		if entry == nil {
 			continue
 		}
-		text := jsonString(entry["text"])
-		if text == "" {
+		notice := Notice{
+			ChannelID: chatID,
+			PostID:    jsonString(entry["targetId"]),
+			Type:      jsonString(entry["type"]),
+			PinnedBy:  jsonString(jsonObject(entry["pinnedBy"])["nickname"]),
+			Pinned:    path == talkboardNoticePath,
+			CreatedAt: timeFromRFC3339(jsonString(entry["pinnedAt"])),
+		}
+		if bubble := jsonObject(entry["bubble"]); bubble != nil {
+			notice.Text = jsonString(bubble["content"])
+		}
+		if notice.PostID == "" {
+			notice.PostID = jsonString(entry["pinId"])
+		}
+		if notice.Type == "" {
+			notice.Type = "POST"
+		}
+		notices = append(notices, notice)
+	}
+	return notices, nil
+}
+
+func fillNoticeText(ctx context.Context, c *Client, chatID int64, notices []Notice) {
+	for i := range notices {
+		n := &notices[i]
+		if n.PostID == "" || n.Text != "" {
 			continue
 		}
+		post, ok := talkboardPost(ctx, c, chatID, n.PostID)
+		if !ok {
+			continue
+		}
+		n.Text = post.Text
+		n.JSONText = post.JSONText
+		n.Author = post.Author
+		if n.CreatedAt.IsZero() {
+			n.CreatedAt = post.CreatedAt
+		}
+	}
+}
+
+func talkboardPost(ctx context.Context, c *Client, chatID int64, postID string) (Notice, bool) {
+	body, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/posts/%s", chatID, postID))
+	if err != nil {
+		return Notice{}, false
+	}
+	root := jsonObject(decodeJSONValue(string(body)))
+	if root == nil {
+		return Notice{}, false
+	}
+	var b strings.Builder
+	if title := jsonString(root["title"]); title != "" {
+		b.WriteString(title)
+	}
+	var doc strings.Builder
+	docText(jsonObject(root["body"]), &doc)
+	if text := strings.TrimSpace(doc.String()); text != "" {
 		if b.Len() > 0 {
 			b.WriteByte(10)
 		}
 		b.WriteString(text)
 	}
-	return b.String()
+	return Notice{
+		ChannelID: chatID,
+		PostID:    postID,
+		Type:      "POST",
+		Text:      b.String(),
+		JSONText:  string(body),
+		Author:    jsonString(jsonObject(root["author"])["nickname"]),
+		CreatedAt: timeFromRFC3339(jsonString(root["createdAt"])),
+		Pinned:    jsonBool(root["notice"]),
+	}, true
+}
+
+func docText(node map[string]any, b *strings.Builder) {
+	if node == nil {
+		return
+	}
+	if text := jsonString(node["text"]); text != "" {
+		b.WriteString(text)
+	}
+	for _, child := range jsonArray(node["content"]) {
+		docText(jsonObject(child), b)
+	}
+	if jsonString(node["type"]) == "paragraph" {
+		b.WriteByte(10)
+	}
+}
+
+// GetNotice 는 글 하나의 공지를 가져온다.
+func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Notice, error) {
+		if err := c.ensureWebSession(ctx); err != nil {
+			return nil, err
+		}
+		if post, ok := talkboardPost(ctx, c, ch.ID, postID); ok {
+			return &post, nil
+		}
+		for _, path := range []string{talkboardNoticePath, talkboardNoticeHistoryPath} {
+			list, err := fetchNoticePins(ctx, c, ch.ID, path)
+			if err != nil {
+				continue
+			}
+			for i := range list {
+				if list[i].PostID == postID {
+					fillNoticeText(ctx, c, ch.ID, list[i:i+1])
+					return &list[i], nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("%w: %s", ErrNoticeNotFound, postID)
+	})
+}
+
+// GetNoticeAuthors 는 글 본문의 조각별 작성자를 조회한다.
+func (ch *Channel) GetNoticeAuthors(ctx context.Context, postID string) ([]NoticeAuthor, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]NoticeAuthor, error) {
+		if err := c.ensureWebSession(ctx); err != nil {
+			return nil, err
+		}
+		body, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/posts/%s", ch.ID, postID))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrNoticeNotFound, postID)
+		}
+		root := jsonObject(decodeJSONValue(string(body)))
+		if root == nil {
+			return nil, fmt.Errorf("%w: %s", ErrNoticeNotFound, postID)
+		}
+		type rawSpan struct {
+			text string
+			hash string
+		}
+		var raw []rawSpan
+		var walk func(map[string]any)
+		walk = func(node map[string]any) {
+			if node == nil {
+				return
+			}
+			if text := jsonString(node["text"]); text != "" {
+				hash := ""
+				for _, m := range jsonArray(node["marks"]) {
+					mark := jsonObject(m)
+					if jsonString(mark["type"]) == "author" {
+						hash = jsonString(jsonObject(mark["attrs"])["userId"])
+						break
+					}
+				}
+				raw = append(raw, rawSpan{text: text, hash: hash})
+			}
+			for _, child := range jsonArray(node["content"]) {
+				walk(jsonObject(child))
+			}
+			if jsonString(node["type"]) == "paragraph" && len(raw) > 0 {
+				raw = append(raw, rawSpan{text: "\n", hash: raw[len(raw)-1].hash})
+			}
+		}
+		walk(jsonObject(root["body"]))
+
+		type userInfo struct {
+			author string
+			role   string
+		}
+		cache := make(map[string]userInfo)
+		var spans []NoticeAuthor
+		for _, r := range raw {
+			var info userInfo
+			if r.hash != "" {
+				var ok bool
+				info, ok = cache[r.hash]
+				if !ok {
+					u, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/users/%s", ch.ID, r.hash))
+					if err != nil {
+						return nil, fmt.Errorf("talkboard user: %w", err)
+					}
+					obj := jsonObject(decodeJSONValue(string(u)))
+					info = userInfo{author: jsonString(obj["nickname"]), role: jsonString(obj["chatRole"])}
+					cache[r.hash] = info
+				}
+			}
+			if n := len(spans); n > 0 && spans[n-1].Author == info.author && spans[n-1].Role == info.role {
+				spans[n-1].Text += r.text
+				continue
+			}
+			spans = append(spans, NoticeAuthor{Text: r.text, Author: info.author, Role: info.role})
+		}
+		if n := len(spans); n > 0 {
+			spans[n-1].Text = strings.TrimRight(spans[n-1].Text, "\n")
+		}
+		return spans, nil
+	})
+}
+
+// GetPinnedNotices 는 상단 고정 공지를 톡보드 웹 API 에서 읽는다.
+func (ch *Channel) GetPinnedNotices(ctx context.Context) ([]PinnedNotice, error) {
+	notices, err := listTalkboardNotices(ctx, ch, talkboardNoticePath)
+	if err != nil {
+		return nil, err
+	}
+	pins := make([]PinnedNotice, len(notices))
+	webLink := fmt.Sprintf("https://talkboard.kakao.com/notice?chatId=%d", ch.ID)
+	for i, n := range notices {
+		pins[i] = PinnedNotice{
+			ChannelID: n.ChannelID,
+			PinID:     n.PostID,
+			Type:      n.Type,
+			Text:      n.Text,
+			WebLink:   webLink,
+		}
+	}
+	return pins, nil
+}
+
+// GetNotice 는 방과 글 id 로 공지 하나를 조회한다.
+func (b *Bot) GetNotice(ctx context.Context, chatID int64, postID string) (*Notice, error) {
+	ch, err := b.GetChannel(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	return ch.GetNotice(ctx, postID)
+}
+
+// GetNoticeAuthors 는 방과 글 id 로 본문 조각별 작성자를 조회한다.
+func (b *Bot) GetNoticeAuthors(ctx context.Context, chatID int64, postID string) ([]NoticeAuthor, error) {
+	ch, err := b.GetChannel(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	return ch.GetNoticeAuthors(ctx, postID)
+}
+
+// GetNotices 는 채널을 먼저 찾아 공지를 조회한다.
+func (b *Bot) GetNotices[T Target](ctx context.Context, target T) ([]Notice, error) {
+	ch, err := b.GetChannel(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return ch.GetNotices(ctx)
+}
+
+// GetPinnedNotices 는 채널을 먼저 찾아 상단 고정 공지를 조회한다.
+func (b *Bot) GetPinnedNotices[T Target](ctx context.Context, target T) ([]PinnedNotice, error) {
+	ch, err := b.GetChannel(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return ch.GetPinnedNotices(ctx)
 }

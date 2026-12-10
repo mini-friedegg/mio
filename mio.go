@@ -56,6 +56,7 @@ type (
 	Channel        = arisa.Channel
 	Member         = arisa.Member
 	Notice         = arisa.Notice
+	NoticeAuthor   = arisa.NoticeAuthor
 	PinnedNotice   = arisa.PinnedNotice
 	OpenLink       = arisa.OpenLink
 	MessageEvent   = arisa.MessageEvent

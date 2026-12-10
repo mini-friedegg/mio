@@ -31,10 +31,11 @@ const (
 )
 
 var (
-	ErrKakaoLinkLogin            = errors.New("arisa: kakaolink login failed")
-	ErrKakaoLink2FA              = errors.New("arisa: kakaolink two-factor authentication failed")
-	ErrKakaoLinkReceiverNotFound = errors.New("arisa: kakaolink receiver not found")
-	ErrKakaoLinkSend             = errors.New("arisa: kakaolink send failed")
+	ErrKakaoLinkLogin            = errors.New("kakaolink login failed")
+	ErrKakaoLink2FA              = errors.New("kakaolink two-factor authentication failed")
+	ErrKakaoLinkReceiverNotFound = errors.New("kakaolink receiver not found")
+	ErrKakaoLinkSend             = errors.New("kakaolink send failed")
+	ErrKakaoLinkUnauthorized     = errors.New("kakaolink unauthorized")
 )
 
 type KakaoLinkSearchFrom string
@@ -190,6 +191,11 @@ func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID in
 	defer k.sendMu.Unlock()
 
 	picker, err := k.getPickerData(ctx, k.appKey, k.getKa(k.origin), templateID, templateArgs)
+	if errors.Is(err, ErrKakaoLinkUnauthorized) {
+		// 세션이 죽었으면 한 번만 새로 만들고 재시도한다.
+		k.resetSession()
+		picker, err = k.getPickerData(ctx, k.appKey, k.getKa(k.origin), templateID, templateArgs)
+	}
 	if err != nil {
 		return err
 	}
@@ -283,6 +289,12 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	body, finalURL, status, err := k.request(ctx, http.MethodPost, k.sharerURL("/picker/link"), form, nil, postHeaders, 20)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return nil, fmt.Errorf("%w: %w (status %d)", ErrKakaoLinkSend, ErrKakaoLinkUnauthorized, status)
+	}
+	if status == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("%w: rate limited (status 429)", ErrKakaoLinkSend)
 	}
 	if !kakaoLinkStatusOK(status) {
 		return nil, fmt.Errorf("%w: picker status %d", ErrKakaoLinkSend, status)
@@ -526,12 +538,20 @@ func (k *KakaoLink) sendPicker(ctx context.Context, appKey, shortKey, checksum, 
 	form.Set("_csrf", csrf)
 	form.Set("receiver", encoded)
 
-	_, _, status, err := k.request(ctx, http.MethodPost, k.sharerURL("/picker/send"), form, nil, k.webHeaders(), 0)
+	body, _, status, err := k.request(ctx, http.MethodPost, k.sharerURL("/picker/send"), form, nil, k.webHeaders(), 0)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKakaoLinkSend, err)
 	}
-	if !kakaoLinkStatusOK(status) {
-		return fmt.Errorf("%w: status %d", ErrKakaoLinkSend, status)
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return fmt.Errorf("%w: %w (status %d)", ErrKakaoLinkSend, ErrKakaoLinkUnauthorized, status)
+	case status == http.StatusTooManyRequests:
+		return fmt.Errorf("%w: rate limited (status 429)", ErrKakaoLinkSend)
+	case status < 200 || status >= 400:
+		return fmt.Errorf("%w: picker send status %d", ErrKakaoLinkSend, status)
+	}
+	if strings.Contains(string(body), `"code":950`) {
+		return fmt.Errorf("%w: %w (code 950)", ErrKakaoLinkSend, ErrKakaoLinkUnauthorized)
 	}
 	return nil
 }
@@ -561,7 +581,8 @@ func (k *KakaoLink) request(ctx context.Context, method, rawURL string, form url
 
 	client := http.Client{Timeout: 60 * time.Second}
 	if k.client != nil {
-		client = *k.client.webHTTP()
+		shared := k.client.webHTTP()
+		client = http.Client{Transport: shared.Transport, Jar: shared.Jar, Timeout: shared.Timeout}
 	}
 	finalURL := req.URL
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
