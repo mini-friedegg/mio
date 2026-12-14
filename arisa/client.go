@@ -96,6 +96,11 @@ type Client struct {
 	autoRead   bool
 	autoReadAt map[int64]time.Time
 
+	adbSerial string
+
+	botIDMu sync.Mutex
+	botID   int64
+
 	adbSem        chan struct{}
 	longTextPaths sync.Map
 
@@ -295,9 +300,16 @@ func (c *Client) markReadAfterReply(channelID int64) {
 	c.autoReadAt[channelID] = time.Now()
 	c.autoReadMu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = c.ReadChannel(ctx, channelID)
+		if c.markReadViaGateway(ctx, channelID) {
+			return
+		}
+		_ = c.MarkRead(ctx, channelID)
+		if !c.hasUnread(ctx, channelID) {
+			return
+		}
+		_ = c.EnterChannel(ctx, channelID)
 	}()
 }
 
@@ -792,4 +804,65 @@ func (c *Client) longTextCache() *sync.Map {
 		return nil
 	}
 	return &c.longTextPaths
+}
+
+func (c *Client) botUserID(ctx context.Context, channelID int64) int64 {
+	c.botIDMu.Lock()
+	cached := c.botID
+	c.botIDMu.Unlock()
+	if cached != 0 {
+		return cached
+	}
+	bot, err := c.GetBot(ctx, channelID)
+	if err != nil || bot == nil || bot.ID == 0 {
+		return 0
+	}
+	c.botIDMu.Lock()
+	c.botID = bot.ID
+	c.botIDMu.Unlock()
+	return bot.ID
+}
+
+func (c *Client) markReadViaGateway(ctx context.Context, channelID int64) bool {
+	if channelID == 0 || c.adbSerial == "" {
+		return false
+	}
+	userID := c.botUserID(ctx, channelID)
+	if userID == 0 {
+		return false
+	}
+	path, err := adbExecutable()
+	if err != nil {
+		return false
+	}
+	unlock, err := lockAdb(ctx, c)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if _, err := adbCommand(ctx, path, c.adbSerial, "shell", "am", "start",
+		"-n", "com.kakao.talk/.notification.NotificationGatewayActivity",
+		"-a", "com.kakao.talk.notification.action.CHAT_ROOM",
+		"--el", "chat_id", strconv.FormatInt(channelID, 10),
+		"--el", "user_id", strconv.FormatInt(userID, 10),
+		"-f", "0x10000000"); err != nil {
+		return false
+	}
+	return !c.hasUnread(ctx, channelID)
+}
+
+func (c *Client) hasUnread(ctx context.Context, channelID int64) bool {
+	rows, err := c.RawQuery(ctx, unreadCountQuery, channelID)
+	if err != nil || len(rows) == 0 {
+		return false
+	}
+	switch n := rows[0]["unread_count"].(type) {
+	case int64:
+		return n > 0
+	case int:
+		return n > 0
+	case float64:
+		return n > 0
+	}
+	return false
 }

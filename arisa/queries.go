@@ -56,3 +56,5 @@ func (c *Client) maxChatLogID(ctx context.Context) (int64, error) {
 	}
 	return toInt64(rows[0]["m"]), nil
 }
+
+const unreadCountQuery = "SELECT unread_count FROM chat_rooms WHERE id=?"

@@ -308,6 +308,14 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		}
 		b.client = c
 	}
+	if b.client != nil {
+		if b.adbSerial != "" {
+			b.client.adbSerial = b.adbSerial
+		}
+		if b.autoRead {
+			b.client.setAutoRead(true)
+		}
+	}
 	return b, nil
 }
 
