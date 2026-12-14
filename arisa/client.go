@@ -81,27 +81,45 @@ func WithChunkSize(n int) ClientOption {
 	}
 }
 
-type Client struct {
+// transport is the device side: one gRPC connection and the call settings
+// that go with it.
+type transport struct {
 	addr string
 	conn grpc.ClientConnInterface
 	rpc  arisav1.ArisaClient
 	cfg  clientConfig
+}
 
-	mediaHTTP *http.Client
-	tgtHTTP   *http.Client
+type Client struct {
+	*transport
 
-	adbSem            chan struct{}
-	longTextPaths     sync.Map
-	talkboardShareURL string
+	webMu sync.Mutex
+	web   *webClient
+
+	adbSem        chan struct{}
+	longTextPaths sync.Map
 
 	kakaoMu sync.Mutex
 	kakao   map[string]*KakaoLink
 
 	linkIDs      linkIDCache[int64]
 	profileLinks linkIDCache[[2]int64]
+}
 
-	webMu sync.Mutex
-	web   *http.Client
+func (c *Client) webSession() *webClient {
+	if c == nil {
+		return nil
+	}
+	c.webMu.Lock()
+	defer c.webMu.Unlock()
+	if c.web == nil {
+		cfg := clientConfig{}
+		if c.transport != nil {
+			cfg = c.cfg
+		}
+		c.web = newWebClient(cfg)
+	}
+	return c.web
 }
 
 func defaultDialOptions() []grpc.DialOption {
@@ -138,37 +156,38 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 		conn = dialed
 	}
 	c := &Client{
-		addr:              addr,
-		conn:              conn,
-		rpc:               arisav1.NewArisaClient(conn),
-		cfg:               cfg,
-		adbSem:            make(chan struct{}, 1),
-		talkboardShareURL: defaultTalkboardShareURL,
-	}
-	c.mediaHTTP = cfg.httpClient
-	c.tgtHTTP = cfg.httpClient
-	if c.mediaHTTP == nil {
-		c.mediaHTTP = defaultMediaClient()
-	}
-	if c.tgtHTTP == nil {
-		c.tgtHTTP = defaultTGTClient()
+		transport: &transport{
+			addr: addr,
+			conn: conn,
+			rpc:  arisav1.NewArisaClient(conn),
+			cfg:  cfg,
+		},
+		adbSem: make(chan struct{}, 1),
+		web:    newWebClient(cfg),
 	}
 	return c, nil
 }
 
+func (c *Client) adbSemaphore() chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.adbSem
+}
+
 func (c *Client) ready() bool {
-	return c != nil && c.rpc != nil
+	return c != nil && c.transport != nil && c.rpc != nil
 }
 
 func (c *Client) Addr() string {
-	if c == nil {
+	if c == nil || c.transport == nil {
 		return ""
 	}
 	return c.addr
 }
 
 func (c *Client) Close() error {
-	if c == nil || c.conn == nil {
+	if c == nil || c.transport == nil || c.conn == nil {
 		return nil
 	}
 	closer, ok := c.conn.(io.Closer)
@@ -722,13 +741,6 @@ func (s *EventStream) Close() error {
 		}
 	})
 	return err
-}
-
-func (c *Client) talkboardURL() string {
-	if c == nil {
-		return ""
-	}
-	return c.talkboardShareURL
 }
 
 func (c *Client) longTextCache() *sync.Map {

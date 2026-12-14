@@ -2,9 +2,6 @@ package arisa
 
 import "context"
 
-// Every statement the package sends to the KakaoTalk database lives here, so
-// the rest of the package never spells out the device schema.
-
 const (
 	maxChatLogIDQuery = "SELECT MAX(id) AS m FROM chat_logs"
 

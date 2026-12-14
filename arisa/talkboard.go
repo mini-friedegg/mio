@@ -39,7 +39,7 @@ func talkboardDo(ctx context.Context, c clientAPI, method, rawURL, tgt string) (
 	req.Header.Set("Referer", talkboardReferer)
 	req.Header.Set("User-Agent", kakaoWebUserAgent)
 
-	resp, err := c.webHTTP().Do(req)
+	resp, err := c.webSession().httpClient().Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("do request: %w", err)
 	}
@@ -68,12 +68,12 @@ func (ch *Channel) ShareNotice(ctx context.Context, postID string) error {
 		return fmt.Errorf("%w: chat %d: empty post id", ErrTalkboardShare, ch.ID)
 	}
 	_, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (struct{}, error) {
-		if c.hasWebSession() {
+		if c.webSession().hasSession() {
 			err := shareTalkboard(ctx, c, ch.ID, postID, "")
 			if err == nil || !errors.Is(err, ErrTalkboardUnauthorized) {
 				return struct{}{}, err
 			}
-			c.resetWebSession()
+			c.webSession().resetSession()
 		}
 		var lastErr error
 		for attempt := 0; attempt < 2; attempt++ {
@@ -95,7 +95,7 @@ func (ch *Channel) ShareNotice(ctx context.Context, postID string) error {
 }
 
 func shareTalkboard(ctx context.Context, c clientAPI, chatID int64, postID, tgt string) error {
-	shareURL := c.talkboardURL()
+	shareURL := c.webSession().boardShareURL()
 	if shareURL == "" {
 		shareURL = defaultTalkboardShareURL
 	}

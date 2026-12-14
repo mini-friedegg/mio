@@ -1,3 +1,12 @@
 *.log
 bot
 *_test.go
+*.test
+*.out
+mio
+mira
+cmd/
+.work/
+*.tgz
+*.tmp
+*.bak

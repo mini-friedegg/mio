@@ -95,7 +95,7 @@ func (ch *Channel) mediaClient() *http.Client {
 	if ch == nil || ch.client == nil {
 		return nil
 	}
-	return ch.client.mediaHTTPClient()
+	return ch.client.webSession().mediaClient()
 }
 
 func (ch *Channel) sendMedia(ctx context.Context, files []MediaFile, mode MediaMode) error {

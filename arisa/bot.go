@@ -147,7 +147,6 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 	}
 }
 
-// WithClient makes the bot use an existing client instead of dialing its own.
 func WithClient(c *Client) BotOption {
 	return func(b *Bot) error {
 		b.client = c

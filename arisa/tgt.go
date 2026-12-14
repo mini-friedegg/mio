@@ -57,7 +57,7 @@ func (c *Client) requestTGT(ctx context.Context, auth string) (string, error) {
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("User-Agent", tgtUserAgent)
 
-	hc := c.tgtHTTP
+	hc := c.webSession().tgtClient()
 	if hc == nil {
 		hc = defaultTGTClient()
 	}

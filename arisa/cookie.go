@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"time"
@@ -27,51 +26,18 @@ const (
 
 var ErrWebSession = errors.New("web session unavailable")
 
-func (c *Client) webHTTP() *http.Client {
-	c.webMu.Lock()
-	defer c.webMu.Unlock()
-	if c.web == nil {
-		c.web = newWebClient()
-	}
-	return c.web
-}
-
-func (c *Client) resetWebSession() {
-	c.webMu.Lock()
-	c.web = newWebClient()
-	c.webMu.Unlock()
-}
-
-func newWebClient() *http.Client {
-	jar, _ := cookiejar.New(nil)
-	return &http.Client{Jar: jar, Timeout: webSessionTimeout}
-}
-
-func (c *Client) hasWebSession() bool {
-	jar := c.webHTTP().Jar
-	if jar == nil {
-		return false
-	}
-	for _, cookie := range jar.Cookies(webSessionProbe) {
-		if cookie.Name == webSessionCookie && cookie.Value != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func (c *Client) ensureWebSession(ctx context.Context) error {
-	if c.hasWebSession() {
+	if c.webSession().hasSession() {
 		return nil
 	}
 	tgt, err := c.getTGT(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWebSession, err)
 	}
-	return c.bootstrapWebSession(ctx, tgt)
+	return c.webSession().bootstrapWebSession(ctx, tgt)
 }
 
-func (c *Client) bootstrapWebSession(ctx context.Context, tgt string) error {
+func (w *webClient) bootstrapWebSession(ctx context.Context, tgt string) error {
 	if strings.TrimSpace(tgt) == "" {
 		return fmt.Errorf("%w: tgt is empty", ErrWebSession)
 	}
@@ -83,14 +49,14 @@ func (c *Client) bootstrapWebSession(ctx context.Context, tgt string) error {
 	req.Header.Set("A", tgtAgent)
 	req.Header.Set("User-Agent", kakaoWebUserAgent)
 
-	resp, err := c.webHTTP().Do(req)
+	resp, err := w.httpClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWebSession, err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, webSessionMaxBody))
 	resp.Body.Close()
 
-	if !c.hasWebSession() {
+	if !w.hasSession() {
 		return fmt.Errorf("%w: no cookie after bootstrap (status %d)", ErrWebSession, resp.StatusCode)
 	}
 	return nil
@@ -103,7 +69,7 @@ func (b *Bot) GetWebCookies(ctx context.Context) ([]*http.Cookie, error) {
 	if err := b.client.ensureWebSession(ctx); err != nil {
 		return nil, err
 	}
-	return b.client.webHTTP().Jar.Cookies(webSessionProbe), nil
+	return b.client.webSession().httpClient().Jar.Cookies(webSessionProbe), nil
 }
 
 func mustParseURL(raw string) *url.URL {

@@ -132,7 +132,7 @@ func (k *KakaoLink) hasSharerSession() bool {
 	if k.client == nil {
 		return false
 	}
-	session := k.client.webHTTP()
+	session := k.client.webSession().httpClient()
 	if session == nil || session.Jar == nil {
 		return false
 	}
@@ -158,7 +158,7 @@ func (k *KakaoLink) sharerURL(path string) string {
 
 func (k *KakaoLink) resetSession() {
 	if k.client != nil {
-		k.client.resetWebSession()
+		k.client.webSession().resetSession()
 	}
 }
 
@@ -274,7 +274,7 @@ func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templa
 	form.Set("validation_params", string(validation))
 
 	postHeaders := k.webHeaders()
-	if !k.hasSharerSession() && k.client != nil && k.client.rpc != nil {
+	if !k.hasSharerSession() && k.client != nil && k.client.ready() {
 		if tgtToken, err := k.client.getTGT(ctx); err == nil && tgtToken != "" {
 			postHeaders["ka-tgt"] = tgtToken
 		}
@@ -575,7 +575,7 @@ func (k *KakaoLink) request(ctx context.Context, method, rawURL string, form url
 
 	client := http.Client{Timeout: 60 * time.Second}
 	if k.client != nil {
-		shared := k.client.webHTTP()
+		shared := k.client.webSession().httpClient()
 		client = http.Client{Transport: shared.Transport, Jar: shared.Jar, Timeout: shared.Timeout}
 	}
 	finalURL := req.URL

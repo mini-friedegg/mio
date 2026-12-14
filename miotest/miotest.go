@@ -1,6 +1,3 @@
-// Package miotest runs an in-process arisa service over bufconn, the way
-// grpc-go's own tests do, so a bot can be exercised without arisa2, ADB or a
-// device.
 package miotest
 
 import (
@@ -20,17 +17,14 @@ import (
 
 const bufSize = 1 << 20
 
-// DefaultChannelID is the room a chat built by Chat uses.
 const DefaultChannelID int64 = 1
 
-// Reply is one text message the bot sent to the fake service.
 type Reply struct {
 	ChannelID int64
 	ThreadID  int64
 	Text      string
 }
 
-// Server is an in-process arisa gRPC service backed by bufconn.
 type Server struct {
 	arisav1.UnimplementedArisaServer
 
@@ -43,7 +37,6 @@ type Server struct {
 	client *mio.Client
 }
 
-// NewServer starts the fake service and stops it when the test ends.
 func NewServer(t testing.TB) *Server {
 	t.Helper()
 
@@ -73,7 +66,6 @@ func NewServer(t testing.TB) *Server {
 	return s
 }
 
-// Close stops the service and closes the connection.
 func (s *Server) Close() {
 	if s.conn != nil {
 		_ = s.conn.Close()
@@ -86,10 +78,8 @@ func (s *Server) Close() {
 	}
 }
 
-// Client returns the client that talks to the fake service.
 func (s *Server) Client() *mio.Client { return s.client }
 
-// Bot returns a bot wired to the fake service.
 func (s *Server) Bot(t testing.TB) *mio.Bot {
 	t.Helper()
 	bot, err := mio.NewBot("", mio.WithClient(s.client))
@@ -99,12 +89,10 @@ func (s *Server) Bot(t testing.TB) *mio.Bot {
 	return bot
 }
 
-// Chat builds a chat context for a message, bound to the fake service.
 func (s *Server) Chat(text string) *mio.ChatContext {
 	return s.ChatIn(DefaultChannelID, text)
 }
 
-// ChatIn builds a chat context for text in the given channel.
 func (s *Server) ChatIn(channelID int64, text string) *mio.ChatContext {
 	return mio.NewChatContext(s.client, &mio.MessageEvent{
 		Channel: &mio.Channel{ID: channelID, Type: "MultiChat"},
@@ -113,7 +101,6 @@ func (s *Server) ChatIn(channelID int64, text string) *mio.ChatContext {
 	})
 }
 
-// Replies returns every text message the bot sent so far.
 func (s *Server) Replies() []Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,7 +109,6 @@ func (s *Server) Replies() []Reply {
 	return out
 }
 
-// Last returns the most recent text message the bot sent.
 func (s *Server) Last() (Reply, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,14 +118,12 @@ func (s *Server) Last() (Reply, bool) {
 	return s.replies[len(s.replies)-1], true
 }
 
-// Reset drops everything recorded so far.
 func (s *Server) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.replies = nil
 }
 
-// Reply records a text message the bot sends.
 func (s *Server) Reply(_ context.Context, req *arisav1.ReplyRequest) (*emptypb.Empty, error) {
 	var threadID int64
 	if req.ThreadId != nil {
@@ -155,12 +139,10 @@ func (s *Server) Reply(_ context.Context, req *arisav1.ReplyRequest) (*emptypb.E
 	return &emptypb.Empty{}, nil
 }
 
-// SendMedia accepts media without storing it.
 func (s *Server) SendMedia(context.Context, *arisav1.SendMediaRequest) (*emptypb.Empty, error) {
 	return &emptypb.Empty{}, nil
 }
 
-// RawQuery answers with no rows so watermark and schema reads do not fail.
 func (s *Server) RawQuery(context.Context, *arisav1.RawQueryRequest) (*arisav1.RawQueryResponse, error) {
 	return &arisav1.RawQueryResponse{}, nil
 }
