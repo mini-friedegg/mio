@@ -2,9 +2,9 @@ package miotest
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sync"
-	"testing"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -37,9 +37,7 @@ type Server struct {
 	client *mio.Client
 }
 
-func NewServer(t testing.TB) *Server {
-	t.Helper()
-
+func NewServer() *Server {
 	s := &Server{lis: bufconn.Listen(bufSize)}
 	s.grpc = grpc.NewServer()
 	arisav1.RegisterArisaServer(s.grpc, s)
@@ -52,17 +50,16 @@ func NewServer(t testing.TB) *Server {
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
-		t.Fatalf("miotest: dial bufconn: %v", err)
+		panic(fmt.Sprintf("miotest: dial bufconn: %v", err))
 	}
 	s.conn = conn
 
 	client, err := mio.NewClient("bufnet", mio.WithConn(conn))
 	if err != nil {
-		t.Fatalf("miotest: client: %v", err)
+		panic(fmt.Sprintf("miotest: client: %v", err))
 	}
 	s.client = client
 
-	t.Cleanup(s.Close)
 	return s
 }
 
@@ -80,13 +77,8 @@ func (s *Server) Close() {
 
 func (s *Server) Client() *mio.Client { return s.client }
 
-func (s *Server) Bot(t testing.TB) *mio.Bot {
-	t.Helper()
-	bot, err := mio.NewBot("", mio.WithClient(s.client))
-	if err != nil {
-		t.Fatalf("miotest: bot: %v", err)
-	}
-	return bot
+func (s *Server) Bot() (*mio.Bot, error) {
+	return mio.NewBot("", mio.WithClient(s.client))
 }
 
 func (s *Server) Chat(text string) *mio.ChatContext {
