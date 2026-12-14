@@ -382,6 +382,7 @@ func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFi
 	if _, err := c.tr.rpc.SendMedia(ctx, req); err != nil {
 		return fmt.Errorf("arisa: send media to %d: %w", channelID, err)
 	}
+	c.markReadAfterReply(channelID)
 	return nil
 }
 
@@ -446,6 +447,7 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 	if _, err := stream.CloseAndRecv(); err != nil {
 		return fmt.Errorf("arisa: media upload failed: %w", err)
 	}
+	c.markReadAfterReply(channelID)
 	return nil
 }
 
