@@ -59,7 +59,7 @@ func (ch *Channel) GetNotices(ctx context.Context) ([]Notice, error) {
 }
 
 func listTalkboardNotices(ctx context.Context, ch *Channel, path string) ([]Notice, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]Notice, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]Notice, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
@@ -72,7 +72,7 @@ func listTalkboardNotices(ctx context.Context, ch *Channel, path string) ([]Noti
 	})
 }
 
-func fetchNoticePins(ctx context.Context, c *Client, chatID int64, path string) ([]Notice, error) {
+func fetchNoticePins(ctx context.Context, c clientAPI, chatID int64, path string) ([]Notice, error) {
 	body, err := talkboardGet(ctx, c, fmt.Sprintf(path, chatID))
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func fetchNoticePins(ctx context.Context, c *Client, chatID int64, path string) 
 	return notices, nil
 }
 
-func fillNoticeText(ctx context.Context, c *Client, chatID int64, notices []Notice) {
+func fillNoticeText(ctx context.Context, c clientAPI, chatID int64, notices []Notice) {
 	for i := range notices {
 		n := &notices[i]
 		if n.PostID == "" || n.Text != "" {
@@ -132,7 +132,7 @@ func fillNoticeText(ctx context.Context, c *Client, chatID int64, notices []Noti
 	}
 }
 
-func talkboardPost(ctx context.Context, c *Client, chatID int64, postID string) (Notice, bool) {
+func talkboardPost(ctx context.Context, c clientAPI, chatID int64, postID string) (Notice, bool) {
 	body, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/posts/%s", chatID, postID))
 	if err != nil {
 		return Notice{}, false
@@ -181,7 +181,7 @@ func docText(node map[string]any, b *strings.Builder) {
 }
 
 func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Notice, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*Notice, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
@@ -205,12 +205,27 @@ func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error
 }
 
 func (ch *Channel) GetNoticeAuthors(ctx context.Context, postID string) ([]NoticeAuthor, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]NoticeAuthor, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]NoticeAuthor, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
 		body, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/posts/%s", ch.ID, postID))
 		if err != nil {
+			for _, path := range []string{talkboardNoticePath, talkboardNoticeHistoryPath} {
+				list, pinErr := fetchNoticePins(ctx, c, ch.ID, path)
+				if pinErr != nil {
+					continue
+				}
+				for i := range list {
+					if list[i].PostID == postID {
+						fillNoticeText(ctx, c, ch.ID, list[i:i+1])
+						if list[i].Text == "" && list[i].PinnedBy == "" {
+							return nil, nil
+						}
+						return []NoticeAuthor{{Text: list[i].Text, Author: list[i].PinnedBy}}, nil
+					}
+				}
+			}
 			return nil, fmt.Errorf("%w: %s", ErrNoticeNotFound, postID)
 		}
 		root := jsonObject(decodeJSONValue(string(body)))

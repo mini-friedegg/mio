@@ -8,15 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 const (
-	allChannelsPageSize    = 200
-	allChannelsBatch       = 200
-	chatRoomColumns        = "id, type, link_id, last_log_id, last_updated_at, unread_count, last_read_log_id, last_joined_log_id, active_members_count, active_member_ids, meta, private_meta, v, is_hint"
-	chatRoomWarehouseQuery = "SELECT meta, v FROM chat_rooms WHERE id = ?"
-	warehouseMetaType      = 15
+	allChannelsPageSize = 200
+	allChannelsBatch    = 200
+	warehouseMetaType   = 15
 )
 
 func (b *Bot) GetAllChannels(ctx context.Context) ([]*Channel, error) {
@@ -83,7 +80,7 @@ func (c *Client) channelsByIDs(ctx context.Context, ids []int64) ([]*Channel, er
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	sql := fmt.Sprintf("SELECT %s FROM chat_rooms WHERE id IN (%s)", chatRoomColumns, idPlaceholders(len(ids)))
+	sql := fmt.Sprintf(channelsByIDsQuery, idPlaceholders(len(ids)))
 	rows, err := c.rawQuery(ctx, sql, len(ids), int64Params(ids)...)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -121,10 +118,7 @@ func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 	var out []map[string]any
 	lastID := int64(math.MinInt64)
 	for {
-		sql := fmt.Sprintf(
-			"SELECT %s FROM chat_rooms WHERE id > ? ORDER BY id ASC LIMIT %d",
-			chatRoomColumns, allChannelsPageSize,
-		)
+		sql := fmt.Sprintf(allChannelsPageQuery, allChannelsPageSize)
 		rows, err := c.rawQuery(ctx, sql, allChannelsPageSize, lastID)
 		if err != nil {
 			return nil, err
@@ -151,7 +145,7 @@ func (c *Client) chatRoomRows(ctx context.Context) ([]map[string]any, error) {
 func (c *Client) openLinkNames(ctx context.Context, ids []int64) map[int64]string {
 	names := make(map[int64]string, len(ids))
 	for _, batch := range idBatches(ids, allChannelsBatch) {
-		sql := fmt.Sprintf("SELECT id, name FROM db2.open_link WHERE id IN (%s)", idPlaceholders(len(batch)))
+		sql := fmt.Sprintf(openLinkNamesQuery, idPlaceholders(len(batch)))
 		rows, err := c.rawQuery(ctx, sql, len(batch), int64Params(batch)...)
 		if err != nil {
 			continue
@@ -170,7 +164,7 @@ func (c *Client) openLinkNames(ctx context.Context, ids []int64) map[int64]strin
 func (c *Client) userNicknames(ctx context.Context, ids []int64) map[int64]string {
 	names := make(map[int64]string, len(ids))
 	for _, batch := range idBatches(ids, allChannelsBatch) {
-		sql := fmt.Sprintf("SELECT id, nickname FROM user.user WHERE id IN (%s)", idPlaceholders(len(batch)))
+		sql := fmt.Sprintf(userNicknamesQuery, idPlaceholders(len(batch)))
 		rows, err := c.rawQuery(ctx, sql, len(batch), int64Params(batch)...)
 		if err != nil {
 			continue
@@ -406,18 +400,11 @@ func idBatches(ids []int64, size int) [][]int64 {
 	return batches
 }
 
-var idPlaceholdersCache sync.Map
-
 func idPlaceholders(n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if cached, ok := idPlaceholdersCache.Load(n); ok {
-		return cached.(string)
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", n), ",")
-	idPlaceholdersCache.Store(n, placeholders)
-	return placeholders
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 func int64Params(ids []int64) []any {

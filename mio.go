@@ -1,6 +1,7 @@
 package mio
 
 import (
+	"net/http"
 	"time"
 
 	"google.golang.org/grpc"
@@ -11,60 +12,65 @@ import (
 const DefaultAddr = arisa.DefaultAddr
 
 type (
-	Client         = arisa.Client
-	ClientOption   = arisa.ClientOption
-	EventStream    = arisa.EventStream
-	Bot            = arisa.Bot
-	BotOption      = arisa.BotOption
-	CallOption     = arisa.CallOption
-	SendOption     = arisa.SendOption
-	CommandOption  = arisa.CommandOption
-	CommandInfo    = arisa.CommandInfo
-	ChatContext    = arisa.ChatContext
-	Chat           = arisa.ChatContext
-	Handler        = arisa.Handler
-	Middleware     = arisa.Middleware
-	FeedHandler    = arisa.FeedHandler
-	ChatFunc       = arisa.ChatFunc
-	FeedFunc       = arisa.FeedFunc
-	MiddlewareFunc = arisa.MiddlewareFunc
-	AnyHandler     = arisa.AnyHandler
-	DeleteFunc     = arisa.DeleteFunc
-	JoinFunc       = arisa.JoinFunc
-	LeaveFunc      = arisa.LeaveFunc
-	KickFunc       = arisa.KickFunc
-	InviteFunc     = arisa.InviteFunc
-	RevisedFunc    = arisa.RevisedFunc
-	PanicFunc      = arisa.PanicFunc
-	PanicHandler   = arisa.PanicHandler
-	PanicInfo      = arisa.PanicInfo
-	PanicError     = arisa.PanicError
-	MediaFile      = arisa.MediaFile
-	MediaMode      = arisa.MediaMode
-	MediaOption    = arisa.MediaOption
-	Attachment     = arisa.Attachment
-	RichText       = arisa.RichText
-	Location       = arisa.Location
-	MiniEmoji      = arisa.MiniEmoji
-	ProfileCard    = arisa.ProfileCard
-	Contact        = arisa.Contact
-	Target         = arisa.Target
-	MediaInput     = arisa.MediaInput
-	JSONNumber     = arisa.JSONNumber
-	FlexInt64      = arisa.FlexInt64
-	User           = arisa.User
-	Channel        = arisa.Channel
-	Member         = arisa.Member
-	Notice         = arisa.Notice
-	NoticeAuthor   = arisa.NoticeAuthor
-	PinnedNotice   = arisa.PinnedNotice
-	OpenLink       = arisa.OpenLink
-	MessageEvent   = arisa.MessageEvent
-	FeedEvent      = arisa.FeedEvent
-	Event          = arisa.Event
-	Revision       = arisa.Revision
-	Credential     = arisa.Credential
-	Aot            = arisa.Aot
+	Client                   = arisa.Client
+	ClientOption             = arisa.ClientOption
+	EventStream              = arisa.EventStream
+	Bot                      = arisa.Bot
+	BotOption                = arisa.BotOption
+	CallOption               = arisa.CallOption
+	SendOption               = arisa.SendOption
+	CommandOption            = arisa.CommandOption
+	CommandInfo              = arisa.CommandInfo
+	ChatContext              = arisa.ChatContext
+	Chat                     = arisa.ChatContext
+	Handler                  = arisa.Handler
+	Middleware               = arisa.Middleware
+	FeedHandler              = arisa.FeedHandler
+	ChatFunc                 = arisa.ChatFunc
+	FeedFunc                 = arisa.FeedFunc
+	MiddlewareFunc           = arisa.MiddlewareFunc
+	AnyHandler               = arisa.AnyHandler
+	DeleteFunc               = arisa.DeleteFunc
+	JoinFunc                 = arisa.JoinFunc
+	LeaveFunc                = arisa.LeaveFunc
+	KickFunc                 = arisa.KickFunc
+	InviteFunc               = arisa.InviteFunc
+	RevisedFunc              = arisa.RevisedFunc
+	PanicFunc                = arisa.PanicFunc
+	PanicHandler             = arisa.PanicHandler
+	PanicInfo                = arisa.PanicInfo
+	PanicError               = arisa.PanicError
+	MediaFile                = arisa.MediaFile
+	MediaMode                = arisa.MediaMode
+	MediaOption              = arisa.MediaOption
+	Attachment               = arisa.Attachment
+	RichText                 = arisa.RichText
+	Location                 = arisa.Location
+	MiniEmoji                = arisa.MiniEmoji
+	ProfileCard              = arisa.ProfileCard
+	Contact                  = arisa.Contact
+	Target                   = arisa.Target
+	JSONNumber               = arisa.JSONNumber
+	FlexInt64                = arisa.FlexInt64
+	User                     = arisa.User
+	OpenProfileChangeContext = arisa.OpenProfileChangeContext
+	OpenProfileChangeHandler = arisa.OpenProfileChangeHandler
+	OpenProfileChangeFunc    = arisa.OpenProfileChangeFunc
+	OpenProfileOption        = arisa.OpenProfileOption
+	ErrorInfo                = arisa.ErrorInfo
+	ErrorFunc                = arisa.ErrorFunc
+	Channel                  = arisa.Channel
+	Member                   = arisa.Member
+	Notice                   = arisa.Notice
+	NoticeAuthor             = arisa.NoticeAuthor
+	PinnedNotice             = arisa.PinnedNotice
+	OpenLink                 = arisa.OpenLink
+	MessageEvent             = arisa.MessageEvent
+	FeedEvent                = arisa.FeedEvent
+	Event                    = arisa.Event
+	Revision                 = arisa.Revision
+	Credential               = arisa.Credential
+	Aot                      = arisa.Aot
 
 	PhotoAttachment      = arisa.PhotoAttachment
 	MultiPhotoAttachment = arisa.MultiPhotoAttachment
@@ -151,6 +157,18 @@ func WithDialOptions(opts ...grpc.DialOption) ClientOption {
 	return arisa.WithDialOptions(opts...)
 }
 
+func WithConn(conn grpc.ClientConnInterface) ClientOption {
+	return arisa.WithConn(conn)
+}
+
+func WithHTTPClient(hc *http.Client) ClientOption {
+	return arisa.WithHTTPClient(hc)
+}
+
+func WithClient(c *Client) BotOption {
+	return arisa.WithClient(c)
+}
+
 func WithCallTimeout(d time.Duration) ClientOption {
 	return arisa.WithCallTimeout(d)
 }
@@ -224,11 +242,14 @@ func PrepareMedia(source string, opts ...MediaOption) (MediaFile, error) {
 }
 
 var (
-	WithThread    = arisa.WithThread
-	WithMessageID = arisa.WithMessageID
-	WithCount     = arisa.WithCount
-	WithLimit     = arisa.WithLimit
-	WithMediaMode = arisa.WithMediaMode
+	WithThread                  = arisa.WithThread
+	WithMessageID               = arisa.WithMessageID
+	WithCount                   = arisa.WithCount
+	WithLimit                   = arisa.WithLimit
+	WithOpenProfilePollRate     = arisa.WithOpenProfilePollRate
+	WithOpenProfileSyncInterval = arisa.WithOpenProfileSyncInterval
+	WithOpenProfileCooldown     = arisa.WithOpenProfileCooldown
+	WithOpenProfileRooms        = arisa.WithOpenProfileRooms
 )
 
 func WithTarget[T Target](target T) SendOption {

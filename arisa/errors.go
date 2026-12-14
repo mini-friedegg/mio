@@ -13,6 +13,7 @@ var (
 	ErrInvalidChannelID = errors.New("invalid channel id 0")
 	ErrEmptyTarget      = errors.New("channel target is empty")
 	ErrChannelNotFound  = errors.New("channel not found")
+	ErrNoMedia          = errors.New("no media to send")
 )
 
 type PanicError struct {

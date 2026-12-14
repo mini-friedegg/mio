@@ -19,7 +19,7 @@ func userFromProto(m *arisav1.Member) *User {
 		ProfileImageURL: m.GetProfileImageUrl(),
 	}
 	if oc := m.GetOpenChannel(); oc != nil {
-		u.ProfileType = oc.GetProfileType()
+		u.profileType = oc.GetProfileType()
 		u.Type = linkMemberType(oc.GetLinkMemberType())
 		u.LinkID = oc.GetProfileLinkId()
 	}

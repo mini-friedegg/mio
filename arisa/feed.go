@@ -20,6 +20,7 @@ type DeleteContext struct {
 	Hidden bool
 	ByHost bool
 
+	ctx context.Context
 	err error
 }
 
@@ -35,6 +36,8 @@ type JoinContext struct {
 	JoinUsers []*User
 	Sender    *User
 	Raw       *FeedEvent
+
+	ctx context.Context
 }
 
 type LeaveContext struct {
@@ -45,6 +48,7 @@ type LeaveContext struct {
 	Raw       *FeedEvent
 
 	kicked bool
+	ctx    context.Context
 }
 
 func (l *LeaveContext) IsKicked() bool { return l != nil && l.kicked }
@@ -55,6 +59,8 @@ type KickContext struct {
 	KickedBy   *User
 	Sender     *User
 	Raw        *FeedEvent
+
+	ctx context.Context
 }
 
 type InviteContext struct {
@@ -63,6 +69,8 @@ type InviteContext struct {
 	InvitedUsers []*User
 	InvitedUser  *User
 	Raw          *FeedEvent
+
+	ctx context.Context
 }
 
 type RevisedContext struct {
@@ -77,6 +85,7 @@ type RevisedContext struct {
 	RevisedText string
 	RevisedLog  *ChatContext
 
+	ctx context.Context
 	err error
 }
 
@@ -85,6 +94,48 @@ func (r *RevisedContext) Err() error {
 		return fmt.Errorf("arisa: revised context is nil")
 	}
 	return r.err
+}
+
+func (d *DeleteContext) Context() context.Context {
+	if d == nil || d.ctx == nil {
+		return context.Background()
+	}
+	return d.ctx
+}
+
+func (j *JoinContext) Context() context.Context {
+	if j == nil || j.ctx == nil {
+		return context.Background()
+	}
+	return j.ctx
+}
+
+func (l *LeaveContext) Context() context.Context {
+	if l == nil || l.ctx == nil {
+		return context.Background()
+	}
+	return l.ctx
+}
+
+func (k *KickContext) Context() context.Context {
+	if k == nil || k.ctx == nil {
+		return context.Background()
+	}
+	return k.ctx
+}
+
+func (i *InviteContext) Context() context.Context {
+	if i == nil || i.ctx == nil {
+		return context.Background()
+	}
+	return i.ctx
+}
+
+func (r *RevisedContext) Context() context.Context {
+	if r == nil || r.ctx == nil {
+		return context.Background()
+	}
+	return r.ctx
 }
 
 type DeleteHandler func(*DeleteContext) error
@@ -146,7 +197,11 @@ func adaptFeedEventErr[E any](event string, handler any) (func(*E) error, error)
 func runHandlers[H ~func(*T) error, T any](b *Bot, event string, handlers []H, ev *T) {
 	for _, h := range handlers {
 		if err := callFeedHandler(b, event, h, ev); err != nil {
-			b.logf("[go-arisa] %s handler error: %v", event, err)
+			if isPanicError(err) {
+				b.logf("[go-arisa] %s handler error: %v", event, err)
+				continue
+			}
+			b.reportError(event+" handler", err, nil, feedChannelID(ev))
 		}
 	}
 }
@@ -246,6 +301,16 @@ func (b *Bot) OnRevised[T RevisedFunc](handler T) *Bot {
 	return b
 }
 
+func (b *Bot) OnError[T ErrorFunc](handler T) *Bot {
+	if h := adaptFeedEvent[ErrorInfo]("OnError", handler); h != nil {
+		b.regMu.Lock()
+		b.errorHandlers = append(b.errorHandlers, h)
+		b.regMu.Unlock()
+		b.gen.Add(1)
+	}
+	return b
+}
+
 func (b *Bot) OnPanic[T PanicFunc](handler T) *Bot {
 	if h := adaptFeedEvent[PanicInfo]("OnPanic", handler); h != nil {
 		b.regMu.Lock()
@@ -257,6 +322,7 @@ func (b *Bot) OnPanic[T PanicFunc](handler T) *Bot {
 }
 
 func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
+	b.triggerOpenProfileCheck()
 	var channelID int64
 	if feed != nil {
 		channelID = channelIDOf(feed.Channel)
@@ -283,7 +349,11 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 
 	for _, h := range feedHandlers {
 		if err := callFeedHandler(b, "feed", h, feed); err != nil {
-			b.logf("[go-arisa] feed handler error (%s): %v", feed.Type, err)
+			if isPanicError(err) {
+				b.logf("[go-arisa] feed handler error (%s): %v", feed.Type, err)
+				continue
+			}
+			b.reportError("feed handler", err, nil, channelIDOf(feed.Channel))
 		}
 	}
 
@@ -321,12 +391,12 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 			if len(joinHandlers) == 0 {
 				return
 			}
-			j := &JoinContext{Channel: channel, JoinUsers: joinedUsers, Sender: feed.Author, Raw: feed}
+			j := &JoinContext{Channel: channel, JoinUsers: joinedUsers, Sender: feed.Author, Raw: feed, ctx: ctx}
 			runHandlers(b, "join", joinHandlers, j)
 			return
 		}
 		if strings.EqualFold(channel.Type, "MultiChat") && len(inviteHandlers) > 0 {
-			i := &InviteContext{Channel: channel, InviteUser: feed.Author, InvitedUsers: joinedUsers, Raw: feed}
+			i := &InviteContext{Channel: channel, InviteUser: feed.Author, InvitedUsers: joinedUsers, Raw: feed, ctx: ctx}
 			if len(joinedUsers) > 0 {
 				i.InvitedUser = joinedUsers[0]
 			}
@@ -342,6 +412,7 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 			LeaveUser: userFromFeedUser(payload.GetUserLeft().GetLeftMember()),
 			Sender:    feed.Author,
 			Raw:       feed,
+			ctx:       ctx,
 		}
 		l.kicked = resolveLeaveKicked(ctx, b, l)
 		runHandlers(b, "leave", leaveHandlers, l)
@@ -354,6 +425,7 @@ func (b *Bot) dispatchFeed(parent context.Context, feed *FeedEvent) {
 			KickedBy:   userFromProto(kicked.GetKickedBy()),
 			Sender:     feed.Author,
 			Raw:        feed,
+			ctx:        ctx,
 		}
 		runHandlers(b, "kick", kickHandlers, k)
 	}
@@ -389,9 +461,7 @@ func resolveLeaveKicked(ctx context.Context, b *Bot, l *LeaveContext) bool {
 }
 
 func lookupLeaveKicked(ctx context.Context, c *Client, channelID, userID int64) (kicked bool, found bool, err error) {
-	rows, err := c.RawQuery(ctx,
-		"SELECT message, v, user_id FROM chat_logs WHERE chat_id = ? AND type = 0 AND v LIKE '%DELMEM%' ORDER BY _id DESC LIMIT 6",
-		channelID)
+	rows, err := c.RawQuery(ctx, leaveKickQuery, channelID)
 	if err != nil {
 		return false, false, err
 	}
@@ -457,6 +527,7 @@ func newDeleteContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) *
 		Channel: bindChannel(c, b, feed.Channel),
 		Sender:  feed.Author,
 		Raw:     feed,
+		ctx:     ctx,
 	}
 	payload := feed.Raw.GetFeed().GetMessageDeleted()
 	if payload == nil {
@@ -499,6 +570,7 @@ func newRevisedContext(ctx context.Context, c *Client, b *Bot, feed *FeedEvent) 
 		Channel: bindChannel(c, b, feed.Channel),
 		Sender:  feed.Author,
 		Raw:     feed,
+		ctx:     ctx,
 	}
 	payload := feed.Raw.GetFeed().GetMessageChanged()
 	if payload == nil {

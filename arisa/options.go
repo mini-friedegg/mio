@@ -13,8 +13,6 @@ type callConfig struct {
 type sendConfig struct {
 	thread    int64
 	hasThread bool
-	mode      MediaMode
-	hasMode   bool
 	target    func(context.Context, *Client, *Bot) (*Channel, error)
 }
 
@@ -58,12 +56,6 @@ type targetOption struct {
 
 func (o targetOption) applySend(c *sendConfig) { c.target = o.resolve }
 
-type mediaModeOption struct {
-	mode MediaMode
-}
-
-func (o mediaModeOption) applySend(c *sendConfig) { c.mode, c.hasMode = o.mode, true }
-
 func WithThread(threadID int64) threadOption {
 	return threadOption{id: threadID}
 }
@@ -78,10 +70,6 @@ func WithCount(n int) countOption {
 
 func WithLimit(n int) limitOption {
 	return limitOption{n: n}
-}
-
-func WithMediaMode(mode MediaMode) mediaModeOption {
-	return mediaModeOption{mode: mode}
 }
 
 func WithTarget[T Target](target T) SendOption {
@@ -138,11 +126,12 @@ func (cfg *sendConfig) threadID(fallback int64) int64 {
 	return fallback
 }
 
-func (cfg *sendConfig) channel(ctx context.Context, c *Client, b *Bot, fallback int64) (int64, error) {
+func (cfg *sendConfig) channel(ctx context.Context, c clientAPI, b *Bot, fallback int64) (int64, error) {
 	if cfg.target == nil {
 		return fallback, nil
 	}
-	ch, err := cfg.target(ctx, c, b)
+	client, _ := c.(*Client)
+	ch, err := cfg.target(ctx, client, b)
 	if err != nil {
 		return 0, err
 	}
@@ -150,11 +139,4 @@ func (cfg *sendConfig) channel(ctx context.Context, c *Client, b *Bot, fallback 
 		return 0, ErrChannelNotFound
 	}
 	return ch.ID, nil
-}
-
-func (cfg *sendConfig) modes() []MediaMode {
-	if !cfg.hasMode {
-		return nil
-	}
-	return []MediaMode{cfg.mode}
 }

@@ -39,7 +39,9 @@ const (
 type ClientOption func(*clientConfig)
 
 type clientConfig struct {
+	conn           grpc.ClientConnInterface
 	dialOptions    []grpc.DialOption
+	httpClient     *http.Client
 	callTimeout    time.Duration
 	callTimeoutSet bool
 	uploadTimeout  time.Duration
@@ -48,6 +50,16 @@ type clientConfig struct {
 
 func WithDialOptions(opts ...grpc.DialOption) ClientOption {
 	return func(c *clientConfig) { c.dialOptions = append(c.dialOptions, opts...) }
+}
+
+// WithConn makes the client talk over an existing connection instead of dialing.
+func WithConn(conn grpc.ClientConnInterface) ClientOption {
+	return func(c *clientConfig) { c.conn = conn }
+}
+
+// WithHTTPClient makes media downloads and TGT requests use hc instead of the defaults.
+func WithHTTPClient(hc *http.Client) ClientOption {
+	return func(c *clientConfig) { c.httpClient = hc }
 }
 
 func WithCallTimeout(d time.Duration) ClientOption {
@@ -71,9 +83,16 @@ func WithChunkSize(n int) ClientOption {
 
 type Client struct {
 	addr string
-	conn *grpc.ClientConn
+	conn grpc.ClientConnInterface
 	rpc  arisav1.ArisaClient
 	cfg  clientConfig
+
+	mediaHTTP *http.Client
+	tgtHTTP   *http.Client
+
+	adbSem            chan struct{}
+	longTextPaths     sync.Map
+	talkboardShareURL string
 
 	kakaoMu sync.Mutex
 	kakao   map[string]*KakaoLink
@@ -110,11 +129,31 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 		opt(&cfg)
 	}
 
-	conn, err := grpc.NewClient(addr, cfg.dialOptions...)
-	if err != nil {
-		return nil, fmt.Errorf("arisa: dial %s: %w", addr, err)
+	conn := cfg.conn
+	if conn == nil {
+		dialed, err := grpc.NewClient(addr, cfg.dialOptions...)
+		if err != nil {
+			return nil, fmt.Errorf("arisa: dial %s: %w", addr, err)
+		}
+		conn = dialed
 	}
-	return &Client{addr: addr, conn: conn, rpc: arisav1.NewArisaClient(conn), cfg: cfg}, nil
+	c := &Client{
+		addr:              addr,
+		conn:              conn,
+		rpc:               arisav1.NewArisaClient(conn),
+		cfg:               cfg,
+		adbSem:            make(chan struct{}, 1),
+		talkboardShareURL: defaultTalkboardShareURL,
+	}
+	c.mediaHTTP = cfg.httpClient
+	c.tgtHTTP = cfg.httpClient
+	if c.mediaHTTP == nil {
+		c.mediaHTTP = defaultMediaClient()
+	}
+	if c.tgtHTTP == nil {
+		c.tgtHTTP = defaultTGTClient()
+	}
+	return c, nil
 }
 
 func (c *Client) ready() bool {
@@ -132,7 +171,11 @@ func (c *Client) Close() error {
 	if c == nil || c.conn == nil {
 		return nil
 	}
-	return c.conn.Close()
+	closer, ok := c.conn.(io.Closer)
+	if !ok {
+		return nil
+	}
+	return closer.Close()
 }
 
 func (c *Client) callCtx(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
@@ -231,7 +274,7 @@ func (c *Client) EnterChannel(ctx context.Context, channelID int64) error {
 	return nil
 }
 
-func sendMediaFiles(ctx context.Context, c *Client, channelID int64, files []MediaFile, mode ...MediaMode) error {
+func sendMediaFiles(ctx context.Context, c clientAPI, channelID int64, files []MediaFile, mode ...MediaMode) error {
 	var total int
 	for _, f := range files {
 		total += len(f.Data)
@@ -245,6 +288,9 @@ func sendMediaFiles(ctx context.Context, c *Client, channelID int64, files []Med
 func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFile, mode ...MediaMode) error {
 	if !c.ready() {
 		return ErrNoClient
+	}
+	if channelID == 0 {
+		return ErrInvalidChannelID
 	}
 
 	if len(files) == 0 {
@@ -267,6 +313,9 @@ func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFi
 func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []MediaFile, mode ...MediaMode) error {
 	if !c.ready() {
 		return ErrNoClient
+	}
+	if channelID == 0 {
+		return ErrInvalidChannelID
 	}
 
 	if len(files) == 0 {
@@ -581,18 +630,17 @@ func (c *Client) GetBot(ctx context.Context, channelID ...int64) (*User, error) 
 		return nil, ErrNoClient
 	}
 
-	const botQuery = `SELECT user_id FROM chat_logs WHERE v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`
 	var (
 		rows []map[string]any
 		err  error
 	)
 	if len(channelID) > 0 && channelID[0] != 0 {
-		rows, err = c.RawQuery(ctx, `SELECT user_id FROM chat_logs WHERE chat_id = ? AND v LIKE '%"origin":"WRITE"%' ORDER BY _id DESC LIMIT 1`, channelID[0])
+		rows, err = c.RawQuery(ctx, channelBotUserQuery, channelID[0])
 		if err == nil && len(rows) == 0 {
-			rows, err = c.RawQuery(ctx, botQuery)
+			rows, err = c.RawQuery(ctx, botUserQuery)
 		}
 	} else {
-		rows, err = c.RawQuery(ctx, botQuery)
+		rows, err = c.RawQuery(ctx, botUserQuery)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get bot: %w", err)
@@ -674,4 +722,18 @@ func (s *EventStream) Close() error {
 		}
 	})
 	return err
+}
+
+func (c *Client) talkboardURL() string {
+	if c == nil {
+		return ""
+	}
+	return c.talkboardShareURL
+}
+
+func (c *Client) longTextCache() *sync.Map {
+	if c == nil {
+		return nil
+	}
+	return &c.longTextPaths
 }

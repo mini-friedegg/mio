@@ -2,9 +2,6 @@ package arisa
 
 import (
 	"fmt"
-	"mime"
-	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -39,12 +36,6 @@ type Target interface {
 	~int | ~int32 | ~int64 | ~string
 }
 
-type MediaInput interface {
-	~string | ~[]byte | ~[]string | MediaFile | ~[]MediaFile
-}
-
-var mediaFileType = reflect.TypeFor[MediaFile]()
-
 type MediaFile struct {
 	Name string
 	MIME string
@@ -52,20 +43,16 @@ type MediaFile struct {
 }
 
 func (f MediaFile) withDefaults(index int) MediaFile {
-	if f.Name == "" {
-		f.Name = fmt.Sprintf("file_%d.bin", index)
+	if f.MIME == "" {
+		f.MIME = mediaMIMEByName(f.Name)
 	}
 	if f.MIME == "" {
-		f.MIME = inferMIME(f.Name)
+		f.MIME = "application/octet-stream"
+	}
+	if f.Name == "" {
+		f.Name = fmt.Sprintf("file_%d.%s", index, mediaExtByMIME(f.MIME))
 	}
 	return f
-}
-
-func inferMIME(name string) string {
-	if t := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); t != "" {
-		return t
-	}
-	return "application/octet-stream"
 }
 
 func resolveMode(mode []MediaMode) arisav1.MediaMode {
@@ -76,7 +63,7 @@ func resolveMode(mode []MediaMode) arisav1.MediaMode {
 }
 
 func toProtoFiles(files []MediaFile) []*arisav1.MediaFile {
-	out := make([]*arisav1.MediaFile, 0, len(files))
+	out := make([]*arisav1.MediaFile, len(files))
 	for i, f := range files {
 		f = f.withDefaults(i)
 		pf := &arisav1.MediaFile{Mime: f.MIME, Data: f.Data}
@@ -84,7 +71,7 @@ func toProtoFiles(files []MediaFile) []*arisav1.MediaFile {
 			name := f.Name
 			pf.Name = &name
 		}
-		out = append(out, pf)
+		out[i] = pf
 	}
 	return out
 }
@@ -94,7 +81,7 @@ type User struct {
 	Name            string
 	IsMine          bool
 	ProfileImageURL string
-	ProfileType     arisav1.ProfileType
+	profileType     arisav1.ProfileType
 	Type            string
 	LinkID          int64
 
@@ -112,8 +99,20 @@ type User struct {
 	BoardV                  map[string]any
 }
 
+func (u *User) IsKakaoProfile() bool {
+	return u != nil && u.profileType == arisav1.ProfileType_PROFILE_TYPE_KAKAO
+}
+
+func (u *User) IsOpenProfile() bool {
+	return u != nil && u.profileType == arisav1.ProfileType_PROFILE_TYPE_OPEN
+}
+
+func (u *User) IsDefaultProfile() bool {
+	return u != nil && u.profileType == arisav1.ProfileType_PROFILE_TYPE_DEFAULT
+}
+
 type Channel struct {
-	client *Client
+	client clientAPI
 	bot    *Bot
 
 	ID          int64

@@ -6,13 +6,7 @@ import (
 	"time"
 )
 
-const (
-	roomOpenLinkQuery = `SELECT l.id, l.user_id, l.name, l.description, l.url, l.image_url, l.type, l.member_limit,
-		l.direct_chat_limit, l.active, l.expired, l.searchable, l.created_at, l.v
-		FROM db2.open_link AS l JOIN chat_rooms AS r ON l.id = r.link_id
-		WHERE r.id = ?`
-	openLinkTag = 2
-)
+const openLinkTag = 2
 
 type OpenLink struct {
 	LinkID      int64
@@ -32,7 +26,7 @@ type OpenLink struct {
 }
 
 func (ch *Channel) GetOpenLink(ctx context.Context) (*OpenLink, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*OpenLink, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*OpenLink, error) {
 		rows, err := c.rawQuery(ctx, roomOpenLinkQuery, 1, ch.ID)
 		if err != nil || len(rows) == 0 {
 			return nil, err

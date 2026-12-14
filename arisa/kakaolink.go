@@ -162,7 +162,7 @@ func (k *KakaoLink) resetSession() {
 	}
 }
 
-func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
+func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID int64, templateArgs map[string]string, opts ...KakaoLinkSendOption) error {
 	if k == nil {
 		return fmt.Errorf("arisa: kakaolink is nil")
 	}
@@ -204,7 +204,7 @@ func (k *KakaoLink) Send(ctx context.Context, receiverName string, templateID in
 	return k.sendPicker(ctx, k.appKey, picker.ShortKey, picker.Checksum, picker.CSRFToken, receiver)
 }
 
-func (ch *Channel) SendKakaoLink(ctx context.Context, appKey, origin string, templateID int64, templateArgs map[string]any, opts ...KakaoLinkSendOption) error {
+func (ch *Channel) SendKakaoLink(ctx context.Context, appKey, origin string, templateID int64, templateArgs map[string]string, opts ...KakaoLinkSendOption) error {
 	if ch == nil {
 		return ErrNilChannel
 	}
@@ -254,9 +254,9 @@ func findKakaoLinkReceiver(name string, picker *kakaoLinkPickerData, cfg kakaoLi
 	return nil, fmt.Errorf("%w: %s", ErrKakaoLinkReceiverNotFound, name)
 }
 
-func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templateID int64, templateArgs map[string]any) (*kakaoLinkPickerData, error) {
+func (k *KakaoLink) getPickerData(ctx context.Context, appKey, ka string, templateID int64, templateArgs map[string]string) (*kakaoLinkPickerData, error) {
 	if templateArgs == nil {
-		templateArgs = map[string]any{}
+		templateArgs = map[string]string{}
 	}
 	validation, err := jsonv2.Marshal(map[string]any{
 		"link_ver":      "4.0",

@@ -15,12 +15,6 @@ const (
 	memberWorkers         = 8
 	openChatMemberActive  = 1000
 	channelLinkCacheLimit = 4096
-	openChatMemberQuery   = "SELECT link_id, user_id, type, nickname, profile_image_url, full_profile_image_url, original_profile_image_url, link_member_type, profile_link_id, privilege, report, enc FROM db2.open_chat_member WHERE involved_chat_id = ? ORDER BY _id"
-	chatRoomMemberQuery   = "SELECT active_member_ids FROM chat_rooms WHERE id = ?"
-	channelLinkQuery      = "SELECT link_id FROM chat_rooms WHERE id = ?"
-	profileLinkQuery      = "SELECT profile_link_id FROM db2.open_chat_member WHERE involved_chat_id = ? AND user_id = ?"
-	warehouseRoleQuery    = "SELECT host_id, staff FROM db1.warehouse_info WHERE chat_id = ?"
-	userProfileQuery      = "SELECT id, nickname, profile_image_url, full_profile_image_url, original_profile_image_url FROM user.user WHERE id IN (%s)"
 )
 
 type linkIDCache[K comparable] struct {
@@ -62,7 +56,7 @@ type userProfile struct {
 }
 
 func (ch *Channel) GetMembers(ctx context.Context) ([]*Member, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*Member, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]*Member, error) {
 		if ch.IsOpenChat() {
 			return c.openChatMembers(ctx, ch.ID)
 		}

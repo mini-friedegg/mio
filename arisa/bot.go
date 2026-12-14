@@ -22,6 +22,17 @@ type Middleware func(ctx *ChatContext, next Handler) error
 
 type FeedHandler func(ev *FeedEvent) error
 
+type ErrorInfo struct {
+	Where     string
+	Err       error
+	ChannelID int64
+	MessageID int64
+}
+
+type ErrorFunc interface {
+	~func(*ErrorInfo) | ~func(*ErrorInfo) error
+}
+
 type ChatFunc interface {
 	~func(*ChatContext) | ~func(*ChatContext) error | ~func(*ChatContext, *Channel) | ~func(*ChatContext, *Channel) error
 }
@@ -136,6 +147,14 @@ func WithHandlerTimeout(d time.Duration) BotOption {
 	}
 }
 
+// WithClient makes the bot use an existing client instead of dialing its own.
+func WithClient(c *Client) BotOption {
+	return func(b *Bot) error {
+		b.client = c
+		return nil
+	}
+}
+
 func WithClientOptions(opts ...ClientOption) BotOption {
 	return func(b *Bot) error {
 		b.clientOptions = append(b.clientOptions, opts...)
@@ -176,15 +195,25 @@ type Bot struct {
 	inviteHandlers  []InviteHandler
 	revisedHandlers []RevisedHandler
 	panicHandlers   []PanicHandler
+	errorHandlers   []func(*ErrorInfo) error
 
 	regMu sync.RWMutex
 
-	mu            sync.Mutex
-	cooldowns     map[cooldownKey]time.Time
-	cooldownCalls uint64
-	seen          map[int64]struct{}
-	seenOrder     []int64
-	watermark     int64
+	mu                    sync.Mutex
+	cooldowns             map[cooldownKey]time.Time
+	cooldownCalls         uint64
+	seen                  map[int64]struct{}
+	seenOrder             []int64
+	openProfileMu         sync.RWMutex
+	openProfile           openProfileConfig
+	openProfileHandlers   []OpenProfileChangeHandler
+	profileCheckCh        chan struct{}
+	profileMu             sync.Mutex
+	profileInit           bool
+	profiles              map[openProfileKey]openProfileEntry
+	openProfileFP         string
+	openProfileSyncCursor int
+	watermark             int64
 
 	roomsMu sync.Mutex
 	rooms   map[int64]*roomQueue
@@ -216,6 +245,7 @@ type botState struct {
 	invites      []InviteHandler
 	revised      []RevisedHandler
 	panics       []PanicHandler
+	openProfile  []OpenProfileChangeHandler
 }
 
 type cooldownKey struct {
@@ -259,11 +289,13 @@ func NewBot(addr string, opts ...BotOption) (*Bot, error) {
 		b.sem = make(chan struct{}, b.maxConcurrent)
 	}
 
-	c, err := NewClient(b.addr, b.clientOptions...)
-	if err != nil {
-		return nil, err
+	if b.client == nil {
+		c, err := NewClient(b.addr, b.clientOptions...)
+		if err != nil {
+			return nil, err
+		}
+		b.client = c
 	}
-	b.client = c
 	return b, nil
 }
 
@@ -280,207 +312,11 @@ func (b *Bot) GetChannels[T Target](ctx context.Context, target T) ([]*Channel, 
 	return resolveChannels(orBackground(ctx), b.client, b, target)
 }
 
-func (b *Bot) Reply[T Target](ctx context.Context, target T, text string, opts ...SendOption) error {
-	if b == nil {
-		return ErrNoClient
-	}
-	ctx = orBackground(ctx)
-	cfg := newSendConfig(opts)
-	channelID, err := botChannelID(ctx, b.client, b, &cfg, target)
-	if err != nil {
-		return err
-	}
-	return replyToChannel(ctx, b.client, channelID, text, cfg.threadID(0))
-}
-
-func resolveChannel[T Target](ctx context.Context, c *Client, b *Bot, target T) (*Channel, error) {
-	if !c.ready() {
-		return nil, ErrNoClient
-	}
-	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
-	defer cancel()
-
-	id, err := channelIDFor(ctx, c, target)
-	if err != nil {
-		return nil, err
-	}
-	if info, err := c.GetChannel(ctx, id); err == nil && info != nil {
-		info.client = c
-		info.bot = b
-		return info, nil
-	}
-	return &Channel{client: c, bot: b, ID: id}, nil
-}
-
-func resolveChannels[T Target](ctx context.Context, c *Client, b *Bot, target T) ([]*Channel, error) {
-	if !c.ready() {
-		return nil, ErrNoClient
-	}
-	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
-	defer cancel()
-
-	if id, ok := targetChannelID(target); ok {
-		if id == 0 {
-			return nil, ErrInvalidChannelID
-		}
-		return channelsByIDs(ctx, c, b, []int64{id}), nil
-	}
-	name := targetChannelName(target)
-	if name == "" {
-		return nil, ErrEmptyTarget
-	}
-	ids, err := findChannelIDsByName(ctx, c, name)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
-	}
-	return channelsByIDs(ctx, c, b, ids), nil
-}
-
-func targetChannelID[T Target](target T) (int64, bool) {
-	switch value := any(target).(type) {
-	case int64:
-		return value, true
-	case int:
-		return int64(value), true
-	case int32:
-		return int64(value), true
-	}
-	value := reflect.ValueOf(target)
-	switch value.Kind() {
-	case reflect.Int, reflect.Int32, reflect.Int64:
-		return value.Int(), true
-	}
-	return 0, false
-}
-
-func targetChannelName[T Target](target T) string {
-	if value, ok := any(target).(string); ok {
-		return strings.TrimSpace(value)
-	}
-	value := reflect.ValueOf(target)
-	if value.Kind() == reflect.String {
-		return strings.TrimSpace(value.String())
-	}
-	return ""
-}
-
-func channelIDFor[T Target](ctx context.Context, c *Client, target T) (int64, error) {
-	if id, ok := targetChannelID(target); ok {
-		if id == 0 {
-			return 0, ErrInvalidChannelID
-		}
-		return id, nil
-	}
-	name := targetChannelName(target)
-	if name == "" {
-		return 0, ErrEmptyTarget
-	}
-	return findChannelIDByName(ctx, c, name)
-}
-
-func channelsByIDs(ctx context.Context, c *Client, b *Bot, ids []int64) []*Channel {
-	out := make([]*Channel, 0, len(ids))
-	for _, id := range ids {
-		if id == 0 {
-			continue
-		}
-		if info, err := c.GetChannel(ctx, id); err == nil && info != nil {
-			info.client = c
-			info.bot = b
-			out = append(out, info)
-			continue
-		}
-		out = append(out, &Channel{client: c, bot: b, ID: id})
-	}
-	if len(out) == 0 {
+func (b *Bot) Channel(id int64) *Channel {
+	if b == nil || id == 0 {
 		return nil
 	}
-	return out
-}
-
-func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, error) {
-	ids, err := findChannelIDsByName(ctx, c, name)
-	if err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
-	}
-	return ids[0], nil
-}
-
-func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64, error) {
-	rooms, err := c.chatRoomRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	fields := make([]chatRowFields, len(rooms))
-	var linkIDs, displayIDs []int64
-	linkSeen := make(map[int64]struct{}, len(rooms))
-	displaySeen := make(map[int64]struct{}, len(rooms)*2)
-	for i, row := range rooms {
-		fields[i] = chatRowFieldsOf(row)
-		if id := fields[i].linkID; id != 0 {
-			if _, ok := linkSeen[id]; !ok {
-				linkSeen[id] = struct{}{}
-				linkIDs = append(linkIDs, id)
-			}
-		}
-		for _, id := range fields[i].displayIDs {
-			if _, ok := displaySeen[id]; !ok {
-				displaySeen[id] = struct{}{}
-				displayIDs = append(displayIDs, id)
-			}
-		}
-	}
-
-	openNames := c.openLinkNames(ctx, linkIDs)
-	nicknames := c.userNicknames(ctx, displayIDs)
-	wantedID, _ := strconv.ParseInt(name, 10, 64)
-
-	ids := make([]int64, 0, 1)
-	seen := make(map[int64]struct{}, 1)
-	for i, row := range rooms {
-		ch := c.channelFromFields(fields[i], row, openNames, nicknames)
-		if ch.ID == 0 || (ch.Name != name && ch.ID != wantedID) {
-			continue
-		}
-		if _, ok := seen[ch.ID]; ok {
-			continue
-		}
-		seen[ch.ID] = struct{}{}
-		ids = append(ids, ch.ID)
-	}
-	return ids, nil
-}
-
-func rowInt64(row map[string]any, key string) int64 {
-	return toInt64(row[key])
-}
-
-func rowString(row map[string]any, key string) string {
-	v := row[key]
-	switch value := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return value
-	case int64:
-		return strconv.FormatInt(value, 10)
-	case float64:
-		return strconv.FormatFloat(value, 'f', -1, 64)
-	case []byte:
-		return string(value)
-	}
-	s := fmt.Sprint(v)
-	if s == "<nil>" || s == "null" {
-		return ""
-	}
-	return s
+	return &Channel{client: b.client, bot: b, ID: id}
 }
 
 func (b *Bot) GetAot(ctx context.Context) (*Aot, error) {
@@ -540,159 +376,6 @@ func (b *Bot) OnFeed[T FeedFunc](handler T) *Bot {
 		b.gen.Add(1)
 	}
 	return b
-}
-
-func (b *Bot) On[T AnyHandler](event string, handler T) *Bot {
-	if err := b.OnE(event, handler); err != nil {
-		panic(err)
-	}
-	return b
-}
-
-func (b *Bot) OnE[T AnyHandler](event string, handler T) error {
-	if b == nil {
-		return ErrNoClient
-	}
-	switch strings.ToLower(strings.TrimSpace(event)) {
-	case "chat", "message":
-		h, err := adaptChatErr(handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnChat(h)
-		}
-	case "feed":
-		h, err := adaptFeedEventErr[FeedEvent]("OnFeed", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnFeed(h)
-		}
-	case "delete", "deleted":
-		h, err := adaptFeedEventErr[DeleteContext]("OnDelete", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnDelete(h)
-		}
-	case "join", "joined":
-		h, err := adaptFeedEventErr[JoinContext]("OnJoin", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnJoin(h)
-		}
-	case "leave", "left":
-		h, err := adaptFeedEventErr[LeaveContext]("OnLeave", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnLeave(h)
-		}
-	case "kick", "kicked":
-		h, err := adaptFeedEventErr[KickContext]("OnKick", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnKick(h)
-		}
-	case "invite", "invited", "group_invite":
-		h, err := adaptFeedEventErr[InviteContext]("OnInvite", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnInvite(h)
-		}
-	case "revised", "revise", "edited", "changed", "message_changed":
-		h, err := adaptFeedEventErr[RevisedContext]("OnRevised", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnRevised(h)
-		}
-	case "panic":
-		h, err := adaptFeedEventErr[PanicInfo]("OnPanic", handler)
-		if err != nil {
-			return err
-		}
-		if h != nil {
-			b.OnPanic(h)
-		}
-	default:
-		return fmt.Errorf("arisa: Bot.On unknown event %q", event)
-	}
-	return nil
-}
-
-func adaptChat(handler any) Handler {
-	h, err := adaptChatErr(handler)
-	if err != nil {
-		panic(err)
-	}
-	return h
-}
-
-func adaptChatErr(handler any) (Handler, error) {
-	if isNilFunc(handler) {
-		return nil, nil
-	}
-	switch fn := handler.(type) {
-	case func(*ChatContext) error:
-		return fn, nil
-	case func(*ChatContext, *Channel) error:
-		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
-	case func(*ChatContext, *Channel):
-		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
-	case func(*ChatContext):
-		return func(c *ChatContext) error { fn(c); return nil }, nil
-	}
-	if fn, ok := asFunc[func(*ChatContext) error](handler); ok {
-		return fn, nil
-	}
-	if fn, ok := asFunc[func(*ChatContext, *Channel) error](handler); ok {
-		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
-	}
-	if fn, ok := asFunc[func(*ChatContext, *Channel)](handler); ok {
-		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
-	}
-	if fn, ok := asFunc[func(*ChatContext)](handler); ok {
-		return func(c *ChatContext) error { fn(c); return nil }, nil
-	}
-	return nil, fmt.Errorf("arisa: unsupported chat handler type %T", handler)
-}
-
-func asFunc[T any](handler any) (T, bool) {
-	var zero T
-	v := reflect.ValueOf(handler)
-	if !v.IsValid() || v.Kind() != reflect.Func {
-		return zero, false
-	}
-	target := reflect.TypeOf((*T)(nil)).Elem()
-	if !v.Type().ConvertibleTo(target) {
-		return zero, false
-	}
-	return v.Convert(target).Interface().(T), true
-}
-
-func isNilFunc(handler any) bool {
-	if handler == nil {
-		return true
-	}
-	v := reflect.ValueOf(handler)
-	return v.Kind() == reflect.Func && v.IsNil()
-}
-
-type CommandInfo struct {
-	Triggers    []string
-	Description string
 }
 
 func (b *Bot) Commands() []CommandInfo {
@@ -783,6 +466,8 @@ func (b *Bot) Start(ctx context.Context) error {
 		if !watermarked {
 			b.refreshWatermark(ctx)
 			watermarked = true
+			stopOpenProfile := b.startOpenProfileWatcher(ctx)
+			defer stopOpenProfile()
 		}
 		b.logf("[go-arisa] connected to %s (watermark=%d)", b.addr, b.watermarkValue())
 
@@ -833,11 +518,11 @@ func (b *Bot) consume(ctx context.Context) error {
 }
 
 func (b *Bot) refreshWatermark(ctx context.Context) {
-	rows, err := b.client.RawQuery(ctx, "SELECT MAX(id) AS m FROM chat_logs")
-	if err != nil || len(rows) == 0 {
+	id, err := b.client.maxChatLogID(ctx)
+	if err != nil || id <= 0 {
 		return
 	}
-	b.setWatermark(toInt64(rows[0]["m"]))
+	b.setWatermark(id)
 }
 
 func (b *Bot) setWatermark(id int64) {
@@ -887,8 +572,11 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	defer cancel()
 
 	c = newChatContext(ctx, b.client, b, m)
+	b.observeMessageAuthor(c.Context(), c.Channel, c.User)
 	if err := b.handle()(c); err != nil {
-		b.logf("[go-arisa] handler error in %s: %v", chatLabel(c), err)
+		if !isPanicError(err) {
+			b.reportError("chat handler", err, c, 0)
+		}
 	}
 }
 
@@ -986,6 +674,7 @@ func (b *Bot) snapshot() *botState {
 		invites:      slices.Clone(b.inviteHandlers),
 		revised:      slices.Clone(b.revisedHandlers),
 		panics:       slices.Clone(b.panicHandlers),
+		openProfile:  slices.Clone(b.openProfileHandlers),
 	}
 	b.regMu.RUnlock()
 
@@ -1013,11 +702,12 @@ func triggerTable(commands []*command) map[string]*command {
 func (b *Bot) compose(state *botState) Handler {
 	core := func(c *ChatContext) error {
 		for _, h := range state.chatHandlers {
+			b.observeMessageAuthor(c.Context(), c.Channel, c.User)
 			if err := b.runHandler(h, c); err != nil {
 				if isPanicError(err) {
 					return err
 				}
-				b.logf("[go-arisa] chat handler error: %v", err)
+				b.reportError("chat handler", err, c, 0)
 			}
 		}
 		cmd := b.matchCommand(c, state.triggers)
@@ -1148,7 +838,7 @@ func (b *Bot) closeStream() {
 	}
 }
 
-func bindChannel(c *Client, b *Bot, ch *Channel) *Channel {
+func bindChannel(c clientAPI, b *Bot, ch *Channel) *Channel {
 	if ch == nil {
 		return &Channel{client: c, bot: b}
 	}
@@ -1162,4 +852,287 @@ func bindChannel(c *Client, b *Bot, ch *Channel) *Channel {
 		}
 	}
 	return &cp
+}
+
+func resolveChannels[T Target](ctx context.Context, c *Client, b *Bot, target T) ([]*Channel, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
+	defer cancel()
+
+	if id, ok := targetChannelID(target); ok {
+		if id == 0 {
+			return nil, ErrInvalidChannelID
+		}
+		return channelsByIDs(ctx, c, b, []int64{id}), nil
+	}
+	name := targetChannelName(target)
+	if name == "" {
+		return nil, ErrEmptyTarget
+	}
+	ids, err := findChannelIDsByName(ctx, c, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
+	}
+	return channelsByIDs(ctx, c, b, ids), nil
+}
+
+func adaptChat(handler any) Handler {
+	h, err := adaptChatErr(handler)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func adaptChatErr(handler any) (Handler, error) {
+	if isNilFunc(handler) {
+		return nil, nil
+	}
+	switch fn := handler.(type) {
+	case func(*ChatContext) error:
+		return fn, nil
+	case func(*ChatContext, *Channel) error:
+		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
+	case func(*ChatContext, *Channel):
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
+	case func(*ChatContext):
+		return func(c *ChatContext) error { fn(c); return nil }, nil
+	}
+	if fn, ok := asFunc[func(*ChatContext) error](handler); ok {
+		return fn, nil
+	}
+	if fn, ok := asFunc[func(*ChatContext, *Channel) error](handler); ok {
+		return func(c *ChatContext) error { return fn(c, c.Channel) }, nil
+	}
+	if fn, ok := asFunc[func(*ChatContext, *Channel)](handler); ok {
+		return func(c *ChatContext) error { fn(c, c.Channel); return nil }, nil
+	}
+	if fn, ok := asFunc[func(*ChatContext)](handler); ok {
+		return func(c *ChatContext) error { fn(c); return nil }, nil
+	}
+	return nil, fmt.Errorf("arisa: unsupported chat handler type %T", handler)
+}
+
+func isNilFunc(handler any) bool {
+	if handler == nil {
+		return true
+	}
+	v := reflect.ValueOf(handler)
+	return v.Kind() == reflect.Func && v.IsNil()
+}
+
+type CommandInfo struct {
+	Triggers    []string
+	Description string
+}
+
+func targetChannelID[T Target](target T) (int64, bool) {
+	switch value := any(target).(type) {
+	case int64:
+		return value, true
+	case int:
+		return int64(value), true
+	case int32:
+		return int64(value), true
+	}
+	value := reflect.ValueOf(target)
+	switch value.Kind() {
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		return value.Int(), true
+	}
+	return 0, false
+}
+
+func channelsByIDs(ctx context.Context, c *Client, b *Bot, ids []int64) []*Channel {
+	out := make([]*Channel, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if info, err := c.GetChannel(ctx, id); err == nil && info != nil {
+			info.client = c
+			info.bot = b
+			out = append(out, info)
+			continue
+		}
+		out = append(out, &Channel{client: c, bot: b, ID: id})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func targetChannelName[T Target](target T) string {
+	if value, ok := any(target).(string); ok {
+		return strings.TrimSpace(value)
+	}
+	value := reflect.ValueOf(target)
+	if value.Kind() == reflect.String {
+		return strings.TrimSpace(value.String())
+	}
+	return ""
+}
+
+func findChannelIDsByName(ctx context.Context, c *Client, name string) ([]int64, error) {
+	rooms, err := c.chatRoomRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	fields := make([]chatRowFields, len(rooms))
+	var linkIDs, displayIDs []int64
+	linkSeen := make(map[int64]struct{}, len(rooms))
+	displaySeen := make(map[int64]struct{}, len(rooms)*2)
+	for i, row := range rooms {
+		fields[i] = chatRowFieldsOf(row)
+		if id := fields[i].linkID; id != 0 {
+			if _, ok := linkSeen[id]; !ok {
+				linkSeen[id] = struct{}{}
+				linkIDs = append(linkIDs, id)
+			}
+		}
+		for _, id := range fields[i].displayIDs {
+			if _, ok := displaySeen[id]; !ok {
+				displaySeen[id] = struct{}{}
+				displayIDs = append(displayIDs, id)
+			}
+		}
+	}
+
+	openNames := c.openLinkNames(ctx, linkIDs)
+	nicknames := c.userNicknames(ctx, displayIDs)
+	wantedID, _ := strconv.ParseInt(name, 10, 64)
+
+	ids := make([]int64, 0, 1)
+	seen := make(map[int64]struct{}, 1)
+	for i, row := range rooms {
+		ch := c.channelFromFields(fields[i], row, openNames, nicknames)
+		if ch.ID == 0 || (ch.Name != name && ch.ID != wantedID) {
+			continue
+		}
+		if _, ok := seen[ch.ID]; ok {
+			continue
+		}
+		seen[ch.ID] = struct{}{}
+		ids = append(ids, ch.ID)
+	}
+	return ids, nil
+}
+
+func asFunc[T any](handler any) (T, bool) {
+	var zero T
+	v := reflect.ValueOf(handler)
+	if !v.IsValid() || v.Kind() != reflect.Func {
+		return zero, false
+	}
+	target := reflect.TypeOf((*T)(nil)).Elem()
+	if !v.Type().ConvertibleTo(target) {
+		return zero, false
+	}
+	return v.Convert(target).Interface().(T), true
+}
+
+func rowInt64(row map[string]any, key string) int64 {
+	return toInt64(row[key])
+}
+
+func rowString(row map[string]any, key string) string {
+	v := row[key]
+	switch value := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	case int64:
+		return strconv.FormatInt(value, 10)
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case []byte:
+		return string(value)
+	}
+	s := fmt.Sprint(v)
+	if s == "<nil>" || s == "null" {
+		return ""
+	}
+	return s
+}
+
+func (b *Bot) reportError(where string, err error, chat *ChatContext, channelID int64) {
+	if b == nil || err == nil {
+		return
+	}
+	b.regMu.RLock()
+	handlers := make([]func(*ErrorInfo) error, len(b.errorHandlers))
+	copy(handlers, b.errorHandlers)
+	b.regMu.RUnlock()
+	if len(handlers) == 0 {
+		b.logf("%s: %v", where, err)
+		return
+	}
+	if channelID == 0 && chat != nil {
+		channelID = chat.ChannelID()
+	}
+	info := ErrorInfo{Where: where, Err: err, ChannelID: channelID}
+	if chat != nil {
+		info.MessageID = chat.ID
+	}
+	for _, h := range handlers {
+		if h == nil {
+			continue
+		}
+		func() {
+			defer b.recoverFeedPanic("error handler", channelID)
+			_ = h(&info)
+		}()
+	}
+}
+
+func resolveChannel[T Target](ctx context.Context, c *Client, b *Bot, target T) (*Channel, error) {
+	if !c.ready() {
+		return nil, ErrNoClient
+	}
+	ctx, cancel := withTimeout(ctx, replyLookupTimeout)
+	defer cancel()
+
+	id, err := channelIDFor(ctx, c, target)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := c.GetChannel(ctx, id); err == nil && info != nil {
+		info.client = c
+		info.bot = b
+		return info, nil
+	}
+	return &Channel{client: c, bot: b, ID: id}, nil
+}
+
+func channelIDFor[T Target](ctx context.Context, c *Client, target T) (int64, error) {
+	if id, ok := targetChannelID(target); ok {
+		if id == 0 {
+			return 0, ErrInvalidChannelID
+		}
+		return id, nil
+	}
+	name := targetChannelName(target)
+	if name == "" {
+		return 0, ErrEmptyTarget
+	}
+	return findChannelIDByName(ctx, c, name)
+}
+
+func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, error) {
+	ids, err := findChannelIDsByName(ctx, c, name)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
+	}
+	return ids[0], nil
 }

@@ -3,14 +3,26 @@ package arisa
 import "context"
 
 func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, error) {
+	return c.profileImageURLInChannel(ctx, 0, userID)
+}
+
+func (c *Client) profileImageURLInChannel(ctx context.Context, channelID, userID int64) (string, error) {
 	if userID == 0 {
 		return "", nil
 	}
-	if u, err := c.GetUser(ctx, 0, userID); err == nil && u != nil && u.ProfileImageURL != "" {
-		return u.ProfileImageURL, nil
+	if channelID != 0 {
+		if u, err := c.GetUser(ctx, channelID, userID); err == nil && u != nil {
+			if url := firstNonEmptyProfileURL(u); url != "" {
+				return url, nil
+			}
+		}
 	}
-	url, err := c.profileImageFromTable(ctx, userID,
-		"SELECT original_profile_image_url, full_profile_image_url, profile_image_url FROM user.user WHERE id = ?",
+	if u, err := c.GetUser(ctx, 0, userID); err == nil && u != nil {
+		if url := firstNonEmptyProfileURL(u); url != "" {
+			return url, nil
+		}
+	}
+	url, err := c.profileImageFromTable(ctx, userID, userProfileImagesQuery,
 		"original_profile_image_url", "full_profile_image_url", "profile_image_url",
 	)
 	if err != nil {
@@ -19,8 +31,7 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 	if url != "" {
 		return url, nil
 	}
-	url, err = c.profileImageFromTable(ctx, userID,
-		"SELECT o_profile_image_url, f_profile_image_url, profile_image_url FROM db2.open_profile WHERE user_id = ? AND COALESCE(o_profile_image_url, f_profile_image_url, profile_image_url) IS NOT NULL ORDER BY token DESC LIMIT 1",
+	url, err = c.profileImageFromTable(ctx, userID, openProfileImagesQuery,
 		"o_profile_image_url", "f_profile_image_url", "profile_image_url",
 	)
 	if err != nil {
@@ -37,9 +48,21 @@ func (c *Client) profileImageURL(ctx context.Context, userID int64) (string, err
 		return "", nil
 	}
 	if u, err := c.GetUser(ctx, roomID, userID); err == nil && u != nil {
-		return u.ProfileImageURL, nil
+		return firstNonEmptyProfileURL(u), nil
 	}
 	return "", nil
+}
+
+func firstNonEmptyProfileURL(u *User) string {
+	if u == nil {
+		return ""
+	}
+	for _, s := range []string{u.OriginalProfileImageURL, u.FullProfileImageURL, u.ProfileImageURL} {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func (c *ChatContext) GetProfileImageURL() (string, error) {
@@ -56,10 +79,13 @@ func (c *ChatContext) GetProfileImageURL() (string, error) {
 	if target == nil || target.ID == 0 {
 		return "", nil
 	}
-	if c.client == nil {
-		return target.ProfileImageURL, nil
+	if url := firstNonEmptyProfileURL(target); url != "" {
+		return url, nil
 	}
-	return c.client.profileImageURL(ctx, target.ID)
+	if c.client == nil {
+		return "", nil
+	}
+	return c.client.profileImageURLInChannel(ctx, c.ChannelID(), target.ID)
 }
 
 func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query string, keys ...string) (string, error) {
@@ -82,10 +108,7 @@ func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query 
 func (c *Client) openChatRoomID(ctx context.Context, userID int64) (int64, error) {
 	queryCtx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
 	defer cancel()
-	rows, err := c.RawQuery(queryCtx,
-		"SELECT involved_chat_id FROM db2.open_chat_member WHERE user_id = ? AND involved_chat_id IS NOT NULL LIMIT 1",
-		userID,
-	)
+	rows, err := c.RawQuery(queryCtx, openChatRoomOfUserQuery, userID)
 	if err != nil {
 		return 0, err
 	}

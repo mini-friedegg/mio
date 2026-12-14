@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-var (
-	tgtEndpoint   = "https://api-account.kakao.com/v1/auth/tgt"
-	tgtHTTPClient = &http.Client{Timeout: 10 * time.Second}
-)
+func defaultTGTClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second}
+}
 
 const (
+	tgtEndpoint  = "https://api-account.kakao.com/v1/auth/tgt"
 	tgtMaxBody   = 1 << 16
 	tgtKeyType   = "talk_session_info"
 	tgtReferer   = "talk"
@@ -57,7 +57,11 @@ func (c *Client) requestTGT(ctx context.Context, auth string) (string, error) {
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("User-Agent", tgtUserAgent)
 
-	resp, err := tgtHTTPClient.Do(req)
+	hc := c.tgtHTTP
+	if hc == nil {
+		hc = defaultTGTClient()
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrTGT, err)
 	}

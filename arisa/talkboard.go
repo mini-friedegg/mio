@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var talkboardShareURL = "https://talkboard.kakao.com/web/chats/%d/posts/%s/share"
+const defaultTalkboardShareURL = "https://talkboard.kakao.com/web/chats/%d/posts/%s/share"
 
 const (
 	talkboardNoticePath        = "https://talkboard.kakao.com/web/chats/%d/notices"
@@ -26,7 +26,7 @@ var (
 	ErrTalkboardUnauthorized = fmt.Errorf("%w: unauthorized", ErrTalkboardShare)
 )
 
-func talkboardDo(ctx context.Context, c *Client, method, rawURL, tgt string) (int, []byte, error) {
+func talkboardDo(ctx context.Context, c clientAPI, method, rawURL, tgt string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return 0, nil, fmt.Errorf("new request: %w", err)
@@ -51,7 +51,7 @@ func talkboardDo(ctx context.Context, c *Client, method, rawURL, tgt string) (in
 	return resp.StatusCode, body, nil
 }
 
-func talkboardGet(ctx context.Context, c *Client, rawURL string) ([]byte, error) {
+func talkboardGet(ctx context.Context, c clientAPI, rawURL string) ([]byte, error) {
 	status, body, err := talkboardDo(ctx, c, http.MethodGet, rawURL, "")
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func (ch *Channel) ShareNotice(ctx context.Context, postID string) error {
 	if postID == "" {
 		return fmt.Errorf("%w: chat %d: empty post id", ErrTalkboardShare, ch.ID)
 	}
-	_, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (struct{}, error) {
+	_, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (struct{}, error) {
 		if c.hasWebSession() {
 			err := shareTalkboard(ctx, c, ch.ID, postID, "")
 			if err == nil || !errors.Is(err, ErrTalkboardUnauthorized) {
@@ -94,9 +94,13 @@ func (ch *Channel) ShareNotice(ctx context.Context, postID string) error {
 	return nil
 }
 
-func shareTalkboard(ctx context.Context, c *Client, chatID int64, postID, tgt string) error {
+func shareTalkboard(ctx context.Context, c clientAPI, chatID int64, postID, tgt string) error {
+	shareURL := c.talkboardURL()
+	if shareURL == "" {
+		shareURL = defaultTalkboardShareURL
+	}
 	status, body, err := talkboardDo(ctx, c, http.MethodPost,
-		fmt.Sprintf(talkboardShareURL, chatID, url.PathEscape(postID)), tgt)
+		fmt.Sprintf(shareURL, chatID, url.PathEscape(postID)), tgt)
 	if err != nil {
 		return err
 	}

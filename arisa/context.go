@@ -5,17 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	jsonv2 "encoding/json/v2"
 )
 
 type ChatContext struct {
-	client *Client
+	client clientAPI
 	bot    *Bot
 	ctx    context.Context
 
@@ -48,7 +46,7 @@ func NewChatContext(c *Client, m *MessageEvent) *ChatContext {
 	return newChatContext(context.Background(), c, nil, m)
 }
 
-func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) *ChatContext {
+func newChatContext(parent context.Context, c clientAPI, b *Bot, m *MessageEvent) *ChatContext {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -136,7 +134,8 @@ func (c *ChatContext) Client() *Client {
 	if c == nil {
 		return nil
 	}
-	return c.client
+	client, _ := c.client.(*Client)
+	return client
 }
 
 func (c *ChatContext) Bot() *Bot {
@@ -153,287 +152,23 @@ func (c *ChatContext) ChannelID() int64 {
 	return c.Channel.ID
 }
 
-func (c *ChatContext) Reply(text string, opts ...SendOption) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	cfg := newSendConfig(opts)
-	ctx := c.Context()
-	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
-	if err != nil {
-		return err
-	}
-	return replyToChannel(ctx, c.client, channelID, text, cfg.threadID(c.ThreadID))
-}
-
-func (c *ChatContext) ReplyMedia[M MediaInput](input M, opts ...SendOption) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	cfg := newSendConfig(opts)
-	ctx := c.Context()
-	channelID, err := cfg.channel(ctx, c.client, c.bot, c.ChannelID())
-	if err != nil {
-		return err
-	}
-	files, err := normalizeMedia(ctx, input)
-	if err != nil {
-		return err
-	}
-	return sendMediaFiles(ctx, c.client, channelID, files, cfg.modes()...)
-}
-
-func normalizeMedia[M MediaInput](ctx context.Context, input M) ([]MediaFile, error) {
-	switch v := any(input).(type) {
-	case []MediaFile:
-		return v, nil
-	case MediaFile:
-		return []MediaFile{v}, nil
+func parseJSONInt64Array(v any) []int64 {
+	switch value := v.(type) {
+	case []int64:
+		return value
+	case []any:
+		out := make([]int64, 0, len(value))
+		for _, item := range value {
+			out = append(out, toInt64(item))
+		}
+		return out
 	case string:
-		return mediaFromPath(ctx, v)
-	case []string:
-		return mediaFromPaths(ctx, v)
-	case []byte:
-		return []MediaFile{PrepareMediaBytes(v)}, nil
+		return parseInt64Array(value)
 	}
-	return normalizeMediaValue(ctx, reflect.ValueOf(input))
+	return nil
 }
 
-func mediaFromPath(ctx context.Context, source string) ([]MediaFile, error) {
-	mf, err := prepareMedia(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	return []MediaFile{mf}, nil
-}
-
-func mediaFromPaths(ctx context.Context, sources []string) ([]MediaFile, error) {
-	files := make([]MediaFile, 0, len(sources))
-	for _, source := range sources {
-		mf, err := prepareMedia(ctx, source)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, mf)
-	}
-	return files, nil
-}
-
-func normalizeMediaValue(ctx context.Context, value reflect.Value) ([]MediaFile, error) {
-	if !value.IsValid() {
-		return nil, fmt.Errorf("arisa: unsupported media input")
-	}
-	switch value.Kind() {
-	case reflect.String:
-		return mediaFromPath(ctx, value.String())
-	case reflect.Slice:
-		if value.Type().Elem().Kind() == reflect.Uint8 {
-			return []MediaFile{PrepareMediaBytes(value.Bytes())}, nil
-		}
-		if value.Type().Elem().Kind() == reflect.String {
-			sources := make([]string, 0, value.Len())
-			for i := 0; i < value.Len(); i++ {
-				sources = append(sources, value.Index(i).String())
-			}
-			return mediaFromPaths(ctx, sources)
-		}
-		if value.Type().Elem().ConvertibleTo(mediaFileType) {
-			files := make([]MediaFile, 0, value.Len())
-			for i := 0; i < value.Len(); i++ {
-				files = append(files, value.Index(i).Convert(mediaFileType).Interface().(MediaFile))
-			}
-			return files, nil
-		}
-	}
-	return nil, fmt.Errorf("arisa: unsupported media input")
-}
-
-func (c *ChatContext) ReplyImage(source string, opts ...MediaOption) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	mf, err := prepareMedia(c.Context(), source, opts...)
-	if err != nil {
-		return err
-	}
-	return c.ReplyMedia([]MediaFile{mf}, WithMediaMode(MediaSingle))
-}
-
-func (c *ChatContext) ReplyImageBytes(name string, data []byte) error {
-	if c == nil {
-		return ErrNilChat
-	}
-	if name == "" {
-		name = "image.png"
-	}
-	return c.ReplyMedia([]MediaFile{{Name: name, Data: data}}, WithMediaMode(MediaSingle))
-}
-
-func (c *ChatContext) HasSource() bool {
-	if c == nil || c.Raw == nil {
-		return false
-	}
-	return c.Raw.SourceID() != 0
-}
-
-func (c *ChatContext) GetSource() (*ChatContext, error) {
-	if c == nil || c.Raw == nil || c.client == nil || c.Channel == nil {
-		return nil, nil
-	}
-	ctx := c.Context()
-	srcID := c.Raw.SourceID()
-	if srcID == 0 {
-		return nil, nil
-	}
-	ev, err := c.client.GetMessage(ctx, c.Channel.ID, srcID)
-	if err != nil || ev == nil {
-		return nil, err
-	}
-	return newChatContext(ctx, c.client, c.bot, ev), nil
-}
-
-func (c *ChatContext) GetReadMembers(opts ...CallOption) ([]*User, error) {
-	cfg := newCallConfig(opts)
-	return c.membersByWatermark(c.Context(), true, cfg.messageID)
-}
-
-func (c *ChatContext) GetUnreadMembers(opts ...CallOption) ([]*User, error) {
-	cfg := newCallConfig(opts)
-	return c.membersByWatermark(c.Context(), false, cfg.messageID)
-}
-
-func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {
-	if c == nil || c.client == nil {
-		return nil, ErrNoClient
-	}
-	if c.Channel == nil {
-		return nil, ErrNilChannel
-	}
-	targetID := c.ID
-	if messageID > 0 {
-		targetID = messageID
-	} else if c.Raw != nil && c.Raw.SourceID() != 0 {
-		targetID = c.Raw.SourceID()
-	}
-	return watermarkMembers(ctx, c.client, c.Channel.ID, targetID, wantRead)
-}
-
-func (c *ChatContext) GetThreadChats(opts ...CallOption) ([]*ChatContext, error) {
-	if c == nil || c.client == nil {
-		return nil, ErrNoClient
-	}
-	if c.Channel == nil {
-		return nil, ErrNilChannel
-	}
-	cfg := newCallConfig(opts)
-	ctx := c.Context()
-	tid := cfg.threadID(c.ThreadID)
-	if tid == 0 {
-		tid = c.ID
-	}
-	if tid == 0 {
-		return nil, nil
-	}
-	ids, err := queryIDs(ctx, c.client, "SELECT id FROM chat_logs WHERE chat_id = ? AND thread_id = ? ORDER BY _id ASC", c.Channel.ID, tid)
-	if err != nil || len(ids) == 0 {
-		return nil, err
-	}
-	return chatsByIDs(ctx, c.client, c.bot, c.Channel.ID, ids)
-}
-
-func (c *ChatContext) GetPrevChat(opts ...CallOption) (*ChatContext, error) {
-	cfg := newCallConfig(opts)
-	return c.adjacentChat(&cfg, "<", "DESC")
-}
-
-func (c *ChatContext) GetNextChat(opts ...CallOption) (*ChatContext, error) {
-	cfg := newCallConfig(opts)
-	return c.adjacentChat(&cfg, ">", "ASC")
-}
-
-func (c *ChatContext) adjacentChat(cfg *callConfig, op, order string) (*ChatContext, error) {
-	if c == nil || c.client == nil {
-		return nil, ErrNoClient
-	}
-	if c.Channel == nil {
-		return nil, ErrNilChannel
-	}
-	ctx := c.Context()
-	rows, err := c.client.RawQuery(ctx,
-		fmt.Sprintf("SELECT id FROM chat_logs WHERE chat_id = ? AND _id %s (SELECT _id FROM chat_logs WHERE chat_id = ? AND id = ?) ORDER BY _id %s LIMIT 1 OFFSET ?", op, order),
-		c.Channel.ID, c.Channel.ID, c.ID, cfg.chatCount(1)-1,
-	)
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	id := toInt64(rows[0]["id"])
-	if id == 0 {
-		return nil, nil
-	}
-	ev, err := c.client.GetMessage(ctx, c.Channel.ID, id)
-	if err != nil || ev == nil {
-		return nil, err
-	}
-	return newChatContext(ctx, c.client, c.bot, ev), nil
-}
-
-func (c *ChatContext) IsNormal() bool     { return c != nil && c.Type == 1 }
-func (c *ChatContext) IsPhoto() bool      { return c != nil && c.Type == 2 }
-func (c *ChatContext) IsVideo() bool      { return c != nil && c.Type == 3 }
-func (c *ChatContext) IsAudio() bool      { return c != nil && c.Type == 5 }
-func (c *ChatContext) IsFile() bool       { return c != nil && c.Type == 18 }
-func (c *ChatContext) IsReply() bool      { return c != nil && c.Type == 26 }
-func (c *ChatContext) IsMultiPhoto() bool { return c != nil && c.Type == 27 }
-func (c *ChatContext) IsEmoticon() bool {
-	return c != nil && (c.Type == 12 || c.Type == 20 || c.Type == 25)
-}
-
-func (c *ChatContext) IsMention() bool {
-	if c == nil || c.Raw == nil {
-		return false
-	}
-	return c.Raw.IsMention()
-}
-
-func (c *ChatContext) GetMentions() ([]*User, error) {
-	if c == nil || c.Raw == nil {
-		return nil, nil
-	}
-	ids := c.Raw.MentionIDs()
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	if c.client == nil {
-		users := make([]*User, 0, len(ids))
-		for _, id := range ids {
-			users = append(users, &User{ID: id})
-		}
-		return users, nil
-	}
-	ctx := c.Context()
-	var channelID int64
-	if c.Channel != nil {
-		channelID = c.Channel.ID
-	}
-	return c.client.GetUsers(ctx, channelID, ids)
-}
-
-func (c *ChatContext) String() string {
-	if c == nil {
-		return "<nil>"
-	}
-	name := ""
-	if c.Channel != nil {
-		name = c.Channel.Name
-	}
-	user := ""
-	if c.User != nil {
-		user = c.User.Name
-	}
-	return fmt.Sprintf("%s/%s: %s", name, user, c.Text)
-}
-
-func queryIDs(ctx context.Context, c *Client, sql string, args ...any) ([]int64, error) {
+func queryIDs(ctx context.Context, c clientAPI, sql string, args ...any) ([]int64, error) {
 	rows, err := c.RawQuery(ctx, sql, args...)
 	if err != nil {
 		return nil, err
@@ -447,7 +182,7 @@ func queryIDs(ctx context.Context, c *Client, sql string, args ...any) ([]int64,
 	return ids, nil
 }
 
-func chatsByIDs(ctx context.Context, c *Client, b *Bot, channelID int64, ids []int64) ([]*ChatContext, error) {
+func chatsByIDs(ctx context.Context, c clientAPI, b *Bot, channelID int64, ids []int64) ([]*ChatContext, error) {
 	msgs, err := c.GetMessages(ctx, channelID, ids)
 	if err != nil {
 		msgs, err = c.getMessagesOneByOne(ctx, channelID, ids)
@@ -462,8 +197,8 @@ func chatsByIDs(ctx context.Context, c *Client, b *Bot, channelID int64, ids []i
 	return out, nil
 }
 
-func watermarkMembers(ctx context.Context, c *Client, channelID, targetID int64, wantRead bool) ([]*User, error) {
-	rows, err := c.RawQuery(ctx, "SELECT active_member_ids, watermarks FROM chat_rooms WHERE id = ?", channelID)
+func watermarkMembers(ctx context.Context, c clientAPI, channelID, targetID int64, wantRead bool) ([]*User, error) {
+	rows, err := c.RawQuery(ctx, chatRoomWatermarksQuery, channelID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -485,22 +220,6 @@ func watermarkMembers(ctx context.Context, c *Client, channelID, targetID int64,
 		return nil, nil
 	}
 	return c.GetUsers(ctx, channelID, matched)
-}
-
-func parseJSONInt64Array(v any) []int64 {
-	switch value := v.(type) {
-	case []int64:
-		return value
-	case []any:
-		out := make([]int64, 0, len(value))
-		for _, item := range value {
-			out = append(out, toInt64(item))
-		}
-		return out
-	case string:
-		return parseInt64Array(value)
-	}
-	return nil
 }
 
 func parseInt64Array(value string) []int64 {
@@ -532,56 +251,7 @@ func parseInt64Array(value string) []int64 {
 	return out
 }
 
-const (
-	longTextRoot       = "/data/media/0/Android/data/com.kakao.talk/contents"
-	longTextActivity   = "com.kakao.talk/.activity.longmessage.presentation.LongMessageActivity"
-	longTextBudget     = 25 * time.Second
-	longTextPollEvery  = 500 * time.Millisecond
-	longTextHead       = 64
-	longTextFresh      = 8 * time.Second
-	longTextCacheLimit = 1024
-)
-
-var longTextFailures = [][]byte{[]byte("Error:"), []byte("Failure")}
-
-type longTextKey struct {
-	channel int64
-	message int64
-}
-
-var longTextPaths sync.Map
-
-func (c *ChatContext) restoreLongText() {
-	c.restoreLongTextWithin(longTextFresh)
-}
-
-func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
-	if c == nil || c.bot == nil || c.bot.client == nil || c.Raw == nil {
-		return
-	}
-	if c.Type != MessageTypeText || c.ChannelID() == 0 || c.ID == 0 {
-		return
-	}
-	att := c.Raw.Attachment
-	if len(att) == 0 || !jsonBool(att["sd"]) {
-		return
-	}
-	size := int(toInt64(att["s"]))
-	if size <= len(c.Raw.Text) {
-		return
-	}
-	body, err := fetchLongText(c.Context(), botADBSerial(c.bot), c.ChannelID(), c.ID, size, c.Raw.Text, freshWindow)
-	if err != nil {
-		c.bot.logf("[go-arisa] longtext %d/%d: %v", c.ChannelID(), c.ID, err)
-		return
-	}
-	if len(body) == 0 {
-		return
-	}
-	c.Text = string(body)
-}
-
-func fetchLongText(ctx context.Context, explicitSerial string, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
+func fetchLongText(ctx context.Context, c clientAPI, explicitSerial string, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			body, err = nil, fmt.Errorf("arisa: long text %d: %v", messageID, r)
@@ -599,18 +269,18 @@ func fetchLongText(ctx context.Context, explicitSerial string, channelID, messag
 	if err != nil {
 		return nil, err
 	}
-	release, err := lockAdb(ctx)
+	release, err := lockAdb(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
 	key := longTextKey{channel: channelID, message: messageID}
-	if cached, ok := longTextPaths.Load(key); ok {
+	if cached, ok := c.longTextCache().Load(key); ok {
 		if data, err := readLongText(ctx, path, serial, cached.(string), size); err == nil {
 			return data, nil
 		}
-		longTextPaths.Delete(key)
+		c.longTextCache().Delete(key)
 	}
 	if err := triggerLongText(ctx, path, serial, channelID, messageID); err != nil {
 		return nil, err
@@ -632,14 +302,14 @@ func fetchLongText(ctx context.Context, explicitSerial string, channelID, messag
 		fresh, stale := scanLongText(ctx, path, serial, channelID, size, since)
 		if fresh != "" {
 			if data, err := readLongText(ctx, path, serial, fresh, size); err == nil {
-				cacheLongTextPath(key, fresh)
+				cacheLongTextPath(c, key, fresh)
 				return data, nil
 			}
 		}
 		if !settled && time.Now().After(freshUntil) {
 			settled = true
 			if file, data := pickCachedLongText(ctx, path, serial, stale, size, preview); data != nil {
-				cacheLongTextPath(key, file)
+				cacheLongTextPath(c, key, file)
 				return data, nil
 			}
 		}
@@ -651,16 +321,23 @@ func fetchLongText(ctx context.Context, explicitSerial string, channelID, messag
 	}
 }
 
-func cacheLongTextPath(key longTextKey, file string) {
+func cacheLongTextPath(c clientAPI, key longTextKey, file string) {
+	if c == nil {
+		return
+	}
+	cache := c.longTextCache()
+	if cache == nil {
+		return
+	}
 	n := 0
-	longTextPaths.Range(func(any, any) bool {
+	cache.Range(func(any, any) bool {
 		n++
 		return n <= longTextCacheLimit
 	})
 	if n >= longTextCacheLimit {
-		longTextPaths.Clear()
+		cache.Clear()
 	}
-	longTextPaths.Store(key, file)
+	cache.Store(key, file)
 }
 
 func pickCachedLongText(ctx context.Context, path, serial string, stale []string, size int, preview string) (string, []byte) {
@@ -829,4 +506,200 @@ func readLongText(ctx context.Context, path, serial, file string, size int) ([]b
 		return nil, fmt.Errorf("arisa: long text %s holds %d bytes, expected %d", file, len(output), size)
 	}
 	return output, nil
+}
+
+type longTextKey struct {
+	channel int64
+	message int64
+}
+
+const (
+	longTextRoot       = "/data/media/0/Android/data/com.kakao.talk/contents"
+	longTextActivity   = "com.kakao.talk/.activity.longmessage.presentation.LongMessageActivity"
+	longTextBudget     = 25 * time.Second
+	longTextPollEvery  = 500 * time.Millisecond
+	longTextHead       = 64
+	longTextFresh      = 8 * time.Second
+	longTextCacheLimit = 1024
+)
+
+var longTextFailures = [][]byte{[]byte("Error:"), []byte("Failure")}
+
+func (c *ChatContext) restoreLongText() {
+	c.restoreLongTextWithin(longTextFresh)
+}
+
+func (c *ChatContext) restoreLongTextWithin(freshWindow time.Duration) {
+	if c == nil || c.bot == nil || c.bot.client == nil || c.Raw == nil {
+		return
+	}
+	if c.Type != MessageTypeText || c.ChannelID() == 0 || c.ID == 0 {
+		return
+	}
+	att := c.Raw.Attachment
+	if len(att) == 0 || !jsonBool(att["sd"]) {
+		return
+	}
+	size := int(toInt64(att["s"]))
+	if size <= len(c.Raw.Text) {
+		return
+	}
+	body, err := fetchLongText(c.Context(), c.client, botADBSerial(c.bot), c.ChannelID(), c.ID, size, c.Raw.Text, freshWindow)
+	if err != nil {
+		c.bot.logf("[go-arisa] longtext %d/%d: %v", c.ChannelID(), c.ID, err)
+		return
+	}
+	if len(body) == 0 {
+		return
+	}
+	c.Text = string(body)
+}
+
+func (c *ChatContext) IsReply() bool { return c != nil && c.Type == 26 }
+
+func (c *ChatContext) GetSource() (*ChatContext, error) {
+	if c == nil || c.Raw == nil || c.client == nil || c.Channel == nil {
+		return nil, nil
+	}
+	ctx := c.Context()
+	srcID := c.Raw.SourceID()
+	if srcID == 0 {
+		return nil, nil
+	}
+	ev, err := c.client.GetMessage(ctx, c.Channel.ID, srcID)
+	if err != nil || ev == nil {
+		return nil, err
+	}
+	return newChatContext(ctx, c.client, c.bot, ev), nil
+}
+
+func (c *ChatContext) IsMention() bool {
+	if c == nil || c.Raw == nil {
+		return false
+	}
+	return c.Raw.IsMention()
+}
+
+func (c *ChatContext) GetPrevChat(opts ...CallOption) (*ChatContext, error) {
+	cfg := newCallConfig(opts)
+	return c.adjacentChat(&cfg, "<", "DESC")
+}
+
+func (c *ChatContext) GetNextChat(opts ...CallOption) (*ChatContext, error) {
+	cfg := newCallConfig(opts)
+	return c.adjacentChat(&cfg, ">", "ASC")
+}
+
+func (c *ChatContext) adjacentChat(cfg *callConfig, op, order string) (*ChatContext, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	ctx := c.Context()
+	rows, err := c.client.RawQuery(ctx,
+		fmt.Sprintf(neighborChatLogQuery, op, order),
+		c.Channel.ID, c.Channel.ID, c.ID, cfg.chatCount(1)-1,
+	)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	id := toInt64(rows[0]["id"])
+	if id == 0 {
+		return nil, nil
+	}
+	ev, err := c.client.GetMessage(ctx, c.Channel.ID, id)
+	if err != nil || ev == nil {
+		return nil, err
+	}
+	return newChatContext(ctx, c.client, c.bot, ev), nil
+}
+
+func (c *ChatContext) IsNormal() bool { return c != nil && c.Type == 1 }
+
+func (c *ChatContext) IsPhoto() bool { return c != nil && c.Type == 2 }
+
+func (c *ChatContext) IsVideo() bool { return c != nil && c.Type == 3 }
+
+func (c *ChatContext) IsAudio() bool { return c != nil && c.Type == 5 }
+
+func (c *ChatContext) IsFile() bool { return c != nil && c.Type == 18 }
+
+func (c *ChatContext) IsMultiPhoto() bool { return c != nil && c.Type == 27 }
+
+func (c *ChatContext) IsEmoticon() bool {
+	return c != nil && (c.Type == 12 || c.Type == 20 || c.Type == 25)
+}
+
+func (c *ChatContext) GetMentions() ([]*User, error) {
+	if c == nil || c.Raw == nil {
+		return nil, nil
+	}
+	ids := c.Raw.MentionIDs()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if c.client == nil {
+		users := make([]*User, 0, len(ids))
+		for _, id := range ids {
+			users = append(users, &User{ID: id})
+		}
+		return users, nil
+	}
+	ctx := c.Context()
+	var channelID int64
+	if c.Channel != nil {
+		channelID = c.Channel.ID
+	}
+	return c.client.GetUsers(ctx, channelID, ids)
+}
+
+func (c *ChatContext) GetReadMembers(opts ...CallOption) ([]*User, error) {
+	cfg := newCallConfig(opts)
+	return c.membersByWatermark(c.Context(), true, cfg.messageID)
+}
+
+func (c *ChatContext) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	targetID := c.ID
+	if messageID > 0 {
+		targetID = messageID
+	} else if c.Raw != nil && c.Raw.SourceID() != 0 {
+		targetID = c.Raw.SourceID()
+	}
+	return watermarkMembers(ctx, c.client, c.Channel.ID, targetID, wantRead)
+}
+
+func (c *ChatContext) GetUnreadMembers(opts ...CallOption) ([]*User, error) {
+	cfg := newCallConfig(opts)
+	return c.membersByWatermark(c.Context(), false, cfg.messageID)
+}
+
+func (c *ChatContext) GetThreadChats(opts ...CallOption) ([]*ChatContext, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoClient
+	}
+	if c.Channel == nil {
+		return nil, ErrNilChannel
+	}
+	cfg := newCallConfig(opts)
+	ctx := c.Context()
+	tid := cfg.threadID(c.ThreadID)
+	if tid == 0 {
+		tid = c.ID
+	}
+	if tid == 0 {
+		return nil, nil
+	}
+	ids, err := queryIDs(ctx, c.client, threadChatIDsByLogQuery, c.Channel.ID, tid)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return chatsByIDs(ctx, c.client, c.bot, c.Channel.ID, ids)
 }
