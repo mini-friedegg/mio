@@ -8,6 +8,7 @@ import (
 
 type webClient struct {
 	mu       sync.Mutex
+	base     *http.Client
 	session  *http.Client
 	media    *http.Client
 	tgt      *http.Client
@@ -16,6 +17,7 @@ type webClient struct {
 
 func newWebClient(cfg clientConfig) *webClient {
 	w := &webClient{
+		base:     cfg.httpClient,
 		media:    cfg.httpClient,
 		tgt:      cfg.httpClient,
 		shareURL: defaultTalkboardShareURL,
@@ -29,12 +31,15 @@ func newWebClient(cfg clientConfig) *webClient {
 	return w
 }
 
-func newSessionClient() *http.Client {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return &http.Client{Timeout: webSessionTimeout}
+func newSessionClient(base *http.Client) *http.Client {
+	client := &http.Client{Timeout: webSessionTimeout}
+	if jar, err := cookiejar.New(nil); err == nil {
+		client.Jar = jar
 	}
-	return &http.Client{Jar: jar, Timeout: webSessionTimeout}
+	if base != nil {
+		client.Transport = base.Transport
+	}
+	return client
 }
 
 func (w *webClient) httpClient() *http.Client {
@@ -44,7 +49,7 @@ func (w *webClient) httpClient() *http.Client {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.session == nil {
-		w.session = newSessionClient()
+		w.session = newSessionClient(w.base)
 	}
 	return w.session
 }
@@ -54,7 +59,7 @@ func (w *webClient) resetSession() {
 		return
 	}
 	w.mu.Lock()
-	w.session = newSessionClient()
+	w.session = newSessionClient(w.base)
 	w.mu.Unlock()
 }
 
