@@ -92,6 +92,10 @@ type Client struct {
 	webMu sync.Mutex
 	web   *webClient
 
+	autoReadMu sync.Mutex
+	autoRead   bool
+	autoReadAt map[int64]time.Time
+
 	adbSem        chan struct{}
 	longTextPaths sync.Map
 
@@ -260,7 +264,41 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 	if _, err := c.tr.rpc.Reply(ctx, req); err != nil {
 		return fmt.Errorf("arisa: reply to %d: %w", channelID, err)
 	}
+	c.markReadAfterReply(channelID)
 	return nil
+}
+
+func (c *Client) setAutoRead(enabled bool) {
+	c.autoReadMu.Lock()
+	c.autoRead = enabled
+	c.autoReadMu.Unlock()
+}
+
+func (c *Client) autoReadEnabled() bool {
+	c.autoReadMu.Lock()
+	defer c.autoReadMu.Unlock()
+	return c.autoRead
+}
+
+func (c *Client) markReadAfterReply(channelID int64) {
+	if channelID == 0 || !c.autoReadEnabled() {
+		return
+	}
+	c.autoReadMu.Lock()
+	if c.autoReadAt == nil {
+		c.autoReadAt = make(map[int64]time.Time)
+	}
+	if last, ok := c.autoReadAt[channelID]; ok && time.Since(last) < autoReadWindow {
+		c.autoReadMu.Unlock()
+		return
+	}
+	c.autoReadAt[channelID] = time.Now()
+	c.autoReadMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = c.ReadChannel(ctx, channelID)
+	}()
 }
 
 func (c *Client) ReadChannel(ctx context.Context, channelID int64) error {

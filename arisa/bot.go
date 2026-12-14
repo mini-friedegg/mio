@@ -125,6 +125,9 @@ func WithADBSerial(serial string) BotOption {
 func WithAutoRead(enabled bool) BotOption {
 	return func(b *Bot) error {
 		b.autoRead = enabled
+		if b.client != nil {
+			b.client.setAutoRead(enabled)
+		}
 		return nil
 	}
 }
@@ -580,9 +583,6 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	ctx, cancel := context.WithTimeout(parent, b.handlerDeadline())
 	defer cancel()
 
-	if m.Channel != nil {
-		b.markRoomRead(ctx, m.Channel.ID)
-	}
 	c = newChatContext(ctx, b.client, b, m)
 	b.observeMessageAuthor(c.Context(), c.Channel, c.User)
 	if err := b.handle()(c); err != nil {
