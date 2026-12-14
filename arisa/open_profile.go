@@ -363,7 +363,7 @@ type liveOpenProfileRow struct {
 }
 
 func (b *Bot) fetchLiveOpenProfiles(ctx context.Context) ([]liveOpenProfileRow, bool, error) {
-	if b.client == nil || b.client.rpc == nil {
+	if b.client == nil || b.client.tr.rpc == nil {
 		return nil, false, nil
 	}
 	roomClause, roomArgs := b.openProfileRoomFilterSQL()
@@ -410,8 +410,8 @@ func (b *Bot) fetchLiveOpenProfiles(ctx context.Context) ([]liveOpenProfileRow, 
 			if end > len(uids) {
 				end = len(uids)
 			}
-			cctx, cancel := withTimeout(ctx, b.client.cfg.callTimeout)
-			res, err := b.client.rpc.GetUsers(cctx, &arisav1.GetUsersRequest{
+			cctx, cancel := withTimeout(ctx, b.client.tr.cfg.callTimeout)
+			res, err := b.client.tr.rpc.GetUsers(cctx, &arisav1.GetUsersRequest{
 				ChannelId: cid,
 				UserIds:   uids[i:end],
 			})

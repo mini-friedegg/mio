@@ -87,7 +87,7 @@ type transport struct {
 }
 
 type Client struct {
-	*transport
+	tr *transport
 
 	webMu sync.Mutex
 	web   *webClient
@@ -110,8 +110,8 @@ func (c *Client) webSession() *webClient {
 	defer c.webMu.Unlock()
 	if c.web == nil {
 		cfg := clientConfig{}
-		if c.transport != nil {
-			cfg = c.cfg
+		if c.tr != nil {
+			cfg = c.tr.cfg
 		}
 		c.web = newWebClient(cfg)
 	}
@@ -152,7 +152,7 @@ func NewClient(addr string, opts ...ClientOption) (*Client, error) {
 		conn = dialed
 	}
 	c := &Client{
-		transport: &transport{
+		tr: &transport{
 			addr: addr,
 			conn: conn,
 			rpc:  arisav1.NewArisaClient(conn),
@@ -172,21 +172,21 @@ func (c *Client) adbSemaphore() chan struct{} {
 }
 
 func (c *Client) ready() bool {
-	return c != nil && c.transport != nil && c.rpc != nil
+	return c != nil && c.tr != nil && c.tr.rpc != nil
 }
 
 func (c *Client) Addr() string {
-	if c == nil || c.transport == nil {
+	if c == nil || c.tr == nil {
 		return ""
 	}
-	return c.addr
+	return c.tr.addr
 }
 
 func (c *Client) Close() error {
-	if c == nil || c.transport == nil || c.conn == nil {
+	if c == nil || c.tr == nil || c.tr.conn == nil {
 		return nil
 	}
-	closer, ok := c.conn.(io.Closer)
+	closer, ok := c.tr.conn.(io.Closer)
 	if !ok {
 		return nil
 	}
@@ -236,9 +236,9 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 		return ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	if _, err := c.rpc.HealthCheck(ctx, &emptypb.Empty{}); err != nil {
+	if _, err := c.tr.rpc.HealthCheck(ctx, &emptypb.Empty{}); err != nil {
 		return fmt.Errorf("arisa: health check: %w", err)
 	}
 	return nil
@@ -255,9 +255,9 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 		req.ThreadId = &tid
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	if _, err := c.rpc.Reply(ctx, req); err != nil {
+	if _, err := c.tr.rpc.Reply(ctx, req); err != nil {
 		return fmt.Errorf("arisa: reply to %d: %w", channelID, err)
 	}
 	return nil
@@ -268,9 +268,9 @@ func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
 		return ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	if _, err := c.rpc.MarkRead(ctx, &arisav1.MarkReadRequest{ChannelId: channelID}); err != nil {
+	if _, err := c.tr.rpc.MarkRead(ctx, &arisav1.MarkReadRequest{ChannelId: channelID}); err != nil {
 		return fmt.Errorf("arisa: mark read %d: %w", channelID, err)
 	}
 	return nil
@@ -281,9 +281,9 @@ func (c *Client) EnterChannel(ctx context.Context, channelID int64) error {
 		return ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	if _, err := c.rpc.EnterChannel(ctx, &arisav1.EnterChannelRequest{ChannelId: channelID}); err != nil {
+	if _, err := c.tr.rpc.EnterChannel(ctx, &arisav1.EnterChannelRequest{ChannelId: channelID}); err != nil {
 		return fmt.Errorf("arisa: enter channel %d: %w", channelID, err)
 	}
 	return nil
@@ -312,14 +312,14 @@ func (c *Client) SendMedia(ctx context.Context, channelID int64, files []MediaFi
 		return fmt.Errorf("arisa: send media: no files")
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
 	req := &arisav1.SendMediaRequest{
 		ChannelId: channelID,
 		Mode:      resolveMode(mode),
 		Files:     toProtoFiles(files),
 	}
-	if _, err := c.rpc.SendMedia(ctx, req); err != nil {
+	if _, err := c.tr.rpc.SendMedia(ctx, req); err != nil {
 		return fmt.Errorf("arisa: send media to %d: %w", channelID, err)
 	}
 	return nil
@@ -337,9 +337,9 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 		return fmt.Errorf("arisa: send media: no files")
 	}
 
-	ctx, cancel := uploadCtx(ctx, c.cfg.uploadTimeout)
+	ctx, cancel := uploadCtx(ctx, c.tr.cfg.uploadTimeout)
 	defer cancel()
-	stream, err := c.rpc.SendMediaByChunk(ctx)
+	stream, err := c.tr.rpc.SendMediaByChunk(ctx)
 	if err != nil {
 		return fmt.Errorf("arisa: send media stream: %w", err)
 	}
@@ -370,8 +370,8 @@ func (c *Client) SendMediaByChunk(ctx context.Context, channelID int64, files []
 		}); err != nil {
 			return fmt.Errorf("arisa: send file metadata %q: %w", f.Name, err)
 		}
-		for off := 0; off < len(f.Data); off += c.cfg.chunkSize {
-			end := min(off+c.cfg.chunkSize, len(f.Data))
+		for off := 0; off < len(f.Data); off += c.tr.cfg.chunkSize {
+			end := min(off+c.tr.cfg.chunkSize, len(f.Data))
 			if err := stream.Send(&arisav1.SendMediaByChunkRequest{
 				Payload: &arisav1.SendMediaByChunkRequest_Chunk{Chunk: f.Data[off:end]},
 			}); err != nil {
@@ -394,9 +394,9 @@ func (c *Client) GetUser(ctx context.Context, channelID, userID int64) (*User, e
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetUser(ctx, &arisav1.GetUserRequest{ChannelId: channelID, UserId: userID})
+	res, err := c.tr.rpc.GetUser(ctx, &arisav1.GetUserRequest{ChannelId: channelID, UserId: userID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get user %d: %w", userID, err)
 	}
@@ -408,9 +408,9 @@ func (c *Client) GetUsers(ctx context.Context, channelID int64, userIDs []int64)
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetUsers(ctx, &arisav1.GetUsersRequest{ChannelId: channelID, UserIds: userIDs})
+	res, err := c.tr.rpc.GetUsers(ctx, &arisav1.GetUsersRequest{ChannelId: channelID, UserIds: userIDs})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get users: %w", err)
 	}
@@ -426,9 +426,9 @@ func (c *Client) GetChannel(ctx context.Context, channelID int64) (*Channel, err
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetChannel(ctx, &arisav1.GetChannelRequest{ChannelId: channelID})
+	res, err := c.tr.rpc.GetChannel(ctx, &arisav1.GetChannelRequest{ChannelId: channelID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get channel %d: %w", channelID, err)
 	}
@@ -443,9 +443,9 @@ func (c *Client) GetMessage(ctx context.Context, channelID, messageID int64) (*M
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetMessage(ctx, &arisav1.GetMessageRequest{ChannelId: channelID, MessageId: messageID})
+	res, err := c.tr.rpc.GetMessage(ctx, &arisav1.GetMessageRequest{ChannelId: channelID, MessageId: messageID})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get message %d: %w", messageID, err)
 	}
@@ -457,9 +457,9 @@ func (c *Client) GetMessages(ctx context.Context, channelID int64, messageIDs []
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetMessages(ctx, &arisav1.GetMessagesRequest{ChannelId: channelID, MessageIds: messageIDs})
+	res, err := c.tr.rpc.GetMessages(ctx, &arisav1.GetMessagesRequest{ChannelId: channelID, MessageIds: messageIDs})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get messages: %w", err)
 	}
@@ -529,9 +529,9 @@ func (c *Client) rawQuery(ctx context.Context, sql string, limit int, params ...
 		req.Limit = &n
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.RawQuery(ctx, req)
+	res, err := c.tr.rpc.RawQuery(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("arisa: raw query: %w", err)
 	}
@@ -602,9 +602,9 @@ func (c *Client) Decrypt(ctx context.Context, ciphertext string, enc uint32, use
 		req.UserId = &uid
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.Decrypt(ctx, req)
+	res, err := c.tr.rpc.Decrypt(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("arisa: decrypt: %w", err)
 	}
@@ -616,9 +616,9 @@ func (c *Client) GetCredential(ctx context.Context) (*Credential, error) {
 		return nil, ErrNoClient
 	}
 
-	ctx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	ctx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
-	res, err := c.rpc.GetCredential(ctx, &emptypb.Empty{})
+	res, err := c.tr.rpc.GetCredential(ctx, &emptypb.Empty{})
 	if err != nil {
 		return nil, fmt.Errorf("arisa: get credential: %w", err)
 	}
@@ -691,14 +691,14 @@ func (c *Client) SubscribeEvents(ctx context.Context) (*EventStream, error) {
 	if !c.ready() {
 		return nil, ErrNoClient
 	}
-	if c == nil || c.rpc == nil {
+	if c == nil || c.tr.rpc == nil {
 		return nil, ErrNoClient
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	stream, err := c.rpc.SubscribeEvents(ctx, &arisav1.SubscribeEventsRequest{})
+	stream, err := c.tr.rpc.SubscribeEvents(ctx, &arisav1.SubscribeEventsRequest{})
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("arisa: subscribe events: %w", err)

@@ -89,7 +89,7 @@ func (c *ChatContext) GetProfileImageURL() (string, error) {
 }
 
 func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query string, keys ...string) (string, error) {
-	queryCtx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	queryCtx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
 	rows, err := c.RawQuery(queryCtx, query, userID)
 	if err != nil {
@@ -106,7 +106,7 @@ func (c *Client) profileImageFromTable(ctx context.Context, userID int64, query 
 }
 
 func (c *Client) openChatRoomID(ctx context.Context, userID int64) (int64, error) {
-	queryCtx, cancel := c.callCtx(ctx, c.cfg.callTimeout)
+	queryCtx, cancel := c.callCtx(ctx, c.tr.cfg.callTimeout)
 	defer cancel()
 	rows, err := c.RawQuery(queryCtx, openChatRoomOfUserQuery, userID)
 	if err != nil {

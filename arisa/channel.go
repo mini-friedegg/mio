@@ -18,8 +18,8 @@ const (
 )
 
 func (c *Client) channelCallTimeout() time.Duration {
-	if c != nil && c.cfg.callTimeoutSet {
-		return c.cfg.callTimeout
+	if c != nil && c.tr.cfg.callTimeoutSet {
+		return c.tr.cfg.callTimeout
 	}
 	return channelCallTimeout
 }
