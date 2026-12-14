@@ -24,7 +24,7 @@ func (c *Client) channelCallTimeout() time.Duration {
 	return channelCallTimeout
 }
 
-func (ch *Channel) requireClient() (clientAPI, error) {
+func (ch *Channel) requireClient() (*Client, error) {
 	if ch == nil {
 		return nil, ErrNilChannel
 	}
@@ -37,7 +37,7 @@ func (ch *Channel) requireClient() (clientAPI, error) {
 	return ch.client, nil
 }
 
-func (ch *Channel) call(ctx context.Context, fn func(context.Context, clientAPI) error) error {
+func (ch *Channel) call(ctx context.Context, fn func(context.Context, *Client) error) error {
 	c, err := ch.requireClient()
 	if err != nil {
 		return err
@@ -47,7 +47,7 @@ func (ch *Channel) call(ctx context.Context, fn func(context.Context, clientAPI)
 	return fn(ctx, c)
 }
 
-func callChannel[T any](ctx context.Context, ch *Channel, fn func(context.Context, clientAPI) (T, error)) (T, error) {
+func callChannel[T any](ctx context.Context, ch *Channel, fn func(context.Context, *Client) (T, error)) (T, error) {
 	var zero T
 	c, err := ch.requireClient()
 	if err != nil {
@@ -86,7 +86,7 @@ func (ch *Channel) send(ctx context.Context, text string, opts ...SendOption) er
 	if err != nil {
 		return err
 	}
-	return ch.call(ctx, func(ctx context.Context, c clientAPI) error {
+	return ch.call(ctx, func(ctx context.Context, c *Client) error {
 		return replyToChannel(ctx, c, channelID, text, cfg.threadID(0))
 	})
 }
@@ -99,7 +99,7 @@ func (ch *Channel) mediaClient() *http.Client {
 }
 
 func (ch *Channel) sendMedia(ctx context.Context, files []MediaFile, mode MediaMode) error {
-	return ch.call(orBackground(ctx), func(ctx context.Context, c clientAPI) error {
+	return ch.call(orBackground(ctx), func(ctx context.Context, c *Client) error {
 		return sendMediaFiles(ctx, c, ch.ID, files, mode)
 	})
 }
@@ -132,7 +132,7 @@ func (ch *Channel) sendAudio(ctx context.Context, source string, opts ...MediaOp
 }
 
 func (ch *Channel) MarkAsRead(ctx context.Context) error {
-	return ch.call(orBackground(ctx), func(ctx context.Context, c clientAPI) error {
+	return ch.call(orBackground(ctx), func(ctx context.Context, c *Client) error {
 		return c.MarkRead(ctx, ch.ID)
 	})
 }
@@ -148,7 +148,7 @@ func (ch *Channel) Enter(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return ch.call(ctx, func(ctx context.Context, c clientAPI) error {
+	return ch.call(ctx, func(ctx context.Context, c *Client) error {
 		return c.EnterChannel(ctx, ch.ID)
 	})
 }
@@ -178,7 +178,7 @@ func (ch *Channel) enterRoom(ctx context.Context) error {
 }
 
 func (ch *Channel) GetInfo(ctx context.Context) (*Channel, error) {
-	info, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*Channel, error) {
+	info, err := callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Channel, error) {
 		return c.GetChannel(ctx, ch.ID)
 	})
 	if err != nil || info == nil {
@@ -190,7 +190,7 @@ func (ch *Channel) GetInfo(ctx context.Context) (*Channel, error) {
 }
 
 func (ch *Channel) GetMemberIDs(ctx context.Context) ([]int64, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]int64, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]int64, error) {
 		rows, err := c.RawQuery(ctx, chatRoomMemberQuery, ch.ID)
 		if err != nil || len(rows) == 0 {
 			return nil, err
@@ -200,20 +200,20 @@ func (ch *Channel) GetMemberIDs(ctx context.Context) ([]int64, error) {
 }
 
 func (ch *Channel) GetUser(ctx context.Context, userID int64) (*User, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*User, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*User, error) {
 		return c.GetUser(ctx, ch.ID, userID)
 	})
 }
 
 func (ch *Channel) GetBot(ctx context.Context) (*User, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*User, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*User, error) {
 		return c.GetBot(ctx, ch.ID)
 	})
 }
 
 func (ch *Channel) GetMessage(ctx context.Context, id int64) (*ChatContext, error) {
 	ctx = orBackground(ctx)
-	m, err := callChannel(ctx, ch, func(ctx context.Context, c clientAPI) (*MessageEvent, error) {
+	m, err := callChannel(ctx, ch, func(ctx context.Context, c *Client) (*MessageEvent, error) {
 		return c.GetMessage(ctx, ch.ID, id)
 	})
 	if err != nil || m == nil {
@@ -224,7 +224,7 @@ func (ch *Channel) GetMessage(ctx context.Context, id int64) (*ChatContext, erro
 
 func (ch *Channel) GetRecentChats(ctx context.Context, opts ...CallOption) ([]*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, fmt.Sprintf(recentChatIDsQuery, cfg.chatCount(1)), ch.ID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -236,7 +236,7 @@ func (ch *Channel) GetRecentChats(ctx context.Context, opts ...CallOption) ([]*C
 
 func (ch *Channel) GetChatLog(ctx context.Context, sinceID int64, opts ...CallOption) ([]*ChatContext, error) {
 	cfg := newCallConfig(opts)
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, fmt.Sprintf(chatIDsSinceQuery, cfg.chatLimit(200)), ch.ID, sinceID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -249,7 +249,7 @@ func (ch *Channel) GetThreadChats(ctx context.Context, threadID int64) ([]*ChatC
 	if threadID == 0 {
 		return nil, nil
 	}
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]*ChatContext, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*ChatContext, error) {
 		ids, err := queryIDs(ctx, c, threadChatIDsQuery, ch.ID, threadID)
 		if err != nil || len(ids) == 0 {
 			return nil, err
@@ -267,7 +267,7 @@ func (ch *Channel) GetUnreadMembers(ctx context.Context, messageID int64) ([]*Us
 }
 
 func (ch *Channel) membersByWatermark(ctx context.Context, wantRead bool, messageID int64) ([]*User, error) {
-	return callChannel(ctx, ch, func(ctx context.Context, c clientAPI) ([]*User, error) {
+	return callChannel(ctx, ch, func(ctx context.Context, c *Client) ([]*User, error) {
 		return watermarkMembers(ctx, c, ch.ID, messageID, wantRead)
 	})
 }

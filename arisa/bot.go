@@ -837,7 +837,7 @@ func (b *Bot) closeStream() {
 	}
 }
 
-func bindChannel(c clientAPI, b *Bot, ch *Channel) *Channel {
+func bindChannel(c *Client, b *Bot, ch *Channel) *Channel {
 	if ch == nil {
 		return &Channel{client: c, bot: b}
 	}

@@ -205,7 +205,7 @@ func adbCommand(ctx context.Context, path, serial string, args ...string) ([]byt
 	return output.Bytes(), nil
 }
 
-func lockAdb(ctx context.Context, c clientAPI) (func(), error) {
+func lockAdb(ctx context.Context, c *Client) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -288,7 +288,7 @@ func shellQuote(value string) string {
 	return b.String()
 }
 
-func sendShare(ctx context.Context, c clientAPI, explicitSerial string, channelID int64, attachment func() (string, error), script func(int64, string) string) error {
+func sendShare(ctx context.Context, c *Client, explicitSerial string, channelID int64, attachment func() (string, error), script func(int64, string) string) error {
 	if channelID == 0 {
 		return ErrInvalidChannelID
 	}
@@ -314,12 +314,12 @@ func textScript(text string) func(int64, string) string {
 	}
 }
 
-func sendMarkdown(ctx context.Context, c clientAPI, serial string, channelID int64, markdown string) error {
+func sendMarkdown(ctx context.Context, c *Client, serial string, channelID int64, markdown string) error {
 	parsed := parseMarkdown(markdown)
 	return sendRawMarkdown(ctx, c, serial, channelID, parsed.text, parsed.richText)
 }
 
-func sendRawMarkdown(ctx context.Context, c clientAPI, serial string, channelID int64, text string, rich RichText) error {
+func sendRawMarkdown(ctx context.Context, c *Client, serial string, channelID int64, text string, rich RichText) error {
 	return sendShare(ctx, c, serial, channelID, func() (string, error) {
 		if strings.TrimSpace(text) == "" {
 			return "", errors.New("markdown message is empty")
@@ -328,11 +328,11 @@ func sendRawMarkdown(ctx context.Context, c clientAPI, serial string, channelID 
 	}, textScript(text))
 }
 
-func sendLocation(ctx context.Context, c clientAPI, serial string, channelID int64, loc Location) error {
+func sendLocation(ctx context.Context, c *Client, serial string, channelID int64, loc Location) error {
 	return sendShare(ctx, c, serial, channelID, loc.attachmentJSON, locationIntentScript)
 }
 
-func sendOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, opts []SendOption, send func(context.Context, int64) error) error {
+func sendOn(ctx context.Context, c *Client, b *Bot, channelID int64, opts []SendOption, send func(context.Context, int64) error) error {
 	ctx = orBackground(ctx)
 	cfg := newSendConfig(opts)
 	target, err := cfg.channel(ctx, c, b, channelID)
@@ -342,37 +342,37 @@ func sendOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, opts []Se
 	return send(ctx, target)
 }
 
-func markdownOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, text string, opts ...SendOption) error {
+func markdownOn(ctx context.Context, c *Client, b *Bot, channelID int64, text string, opts ...SendOption) error {
 	return sendOn(ctx, c, b, channelID, opts, func(ctx context.Context, id int64) error {
 		return sendMarkdown(ctx, c, botADBSerial(b), id, text)
 	})
 }
 
-func rawMarkdownOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, text string, rich RichText, opts ...SendOption) error {
+func rawMarkdownOn(ctx context.Context, c *Client, b *Bot, channelID int64, text string, rich RichText, opts ...SendOption) error {
 	return sendOn(ctx, c, b, channelID, opts, func(ctx context.Context, id int64) error {
 		return sendRawMarkdown(ctx, c, botADBSerial(b), id, text, rich)
 	})
 }
 
-func locationOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, loc Location) error {
+func locationOn(ctx context.Context, c *Client, b *Bot, channelID int64, loc Location) error {
 	return sendOn(ctx, c, b, channelID, nil, func(ctx context.Context, id int64) error {
 		return sendLocation(ctx, c, botADBSerial(b), id, loc)
 	})
 }
 
-func miniEmojiOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, text string, emojis []MiniEmoji) error {
+func miniEmojiOn(ctx context.Context, c *Client, b *Bot, channelID int64, text string, emojis []MiniEmoji) error {
 	return sendOn(ctx, c, b, channelID, nil, func(ctx context.Context, id int64) error {
 		return sendMiniEmoji(ctx, c, botADBSerial(b), id, text, emojis)
 	})
 }
 
-func profileOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, card ProfileCard) error {
+func profileOn(ctx context.Context, c *Client, b *Bot, channelID int64, card ProfileCard) error {
 	return sendOn(ctx, c, b, channelID, nil, func(ctx context.Context, id int64) error {
 		return sendProfile(ctx, c, botADBSerial(b), id, card)
 	})
 }
 
-func contactOn(ctx context.Context, c clientAPI, b *Bot, channelID int64, card Contact) error {
+func contactOn(ctx context.Context, c *Client, b *Bot, channelID int64, card Contact) error {
 	return sendOn(ctx, c, b, channelID, nil, func(ctx context.Context, id int64) error {
 		return sendContact(ctx, c, botADBSerial(b), id, card)
 	})
@@ -553,7 +553,7 @@ func miniEmojiAttachmentJSON(text string, emojis []MiniEmoji) (string, error) {
 	return strings.TrimRight(string(raw), "\n"), nil
 }
 
-func sendMiniEmoji(ctx context.Context, c clientAPI, serial string, channelID int64, text string, emojis []MiniEmoji) error {
+func sendMiniEmoji(ctx context.Context, c *Client, serial string, channelID int64, text string, emojis []MiniEmoji) error {
 	return sendShare(ctx, c, serial, channelID, func() (string, error) {
 		return miniEmojiAttachmentJSON(text, emojis)
 	}, textScript(text))
@@ -621,7 +621,7 @@ func profileIntentScript(channelID int64, attachment string) string {
 	})
 }
 
-func sendProfile(ctx context.Context, c clientAPI, serial string, channelID int64, p ProfileCard) error {
+func sendProfile(ctx context.Context, c *Client, serial string, channelID int64, p ProfileCard) error {
 	return sendShare(ctx, c, serial, channelID, p.attachmentJSON, profileIntentScript)
 }
 
@@ -756,6 +756,6 @@ func contactIntentScript(channelID int64, vcard string) string {
 	return b.String()
 }
 
-func sendContact(ctx context.Context, c clientAPI, serial string, channelID int64, ct Contact) error {
+func sendContact(ctx context.Context, c *Client, serial string, channelID int64, ct Contact) error {
 	return sendShare(ctx, c, serial, channelID, ct.vCard, contactIntentScript)
 }

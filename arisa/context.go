@@ -13,7 +13,7 @@ import (
 )
 
 type ChatContext struct {
-	client clientAPI
+	client *Client
 	bot    *Bot
 	ctx    context.Context
 
@@ -46,7 +46,7 @@ func NewChatContext(c *Client, m *MessageEvent) *ChatContext {
 	return newChatContext(context.Background(), c, nil, m)
 }
 
-func newChatContext(parent context.Context, c clientAPI, b *Bot, m *MessageEvent) *ChatContext {
+func newChatContext(parent context.Context, c *Client, b *Bot, m *MessageEvent) *ChatContext {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -134,8 +134,7 @@ func (c *ChatContext) Client() *Client {
 	if c == nil {
 		return nil
 	}
-	client, _ := c.client.(*Client)
-	return client
+	return c.client
 }
 
 func (c *ChatContext) Bot() *Bot {
@@ -168,7 +167,7 @@ func parseJSONInt64Array(v any) []int64 {
 	return nil
 }
 
-func queryIDs(ctx context.Context, c clientAPI, sql string, args ...any) ([]int64, error) {
+func queryIDs(ctx context.Context, c *Client, sql string, args ...any) ([]int64, error) {
 	rows, err := c.RawQuery(ctx, sql, args...)
 	if err != nil {
 		return nil, err
@@ -182,7 +181,7 @@ func queryIDs(ctx context.Context, c clientAPI, sql string, args ...any) ([]int6
 	return ids, nil
 }
 
-func chatsByIDs(ctx context.Context, c clientAPI, b *Bot, channelID int64, ids []int64) ([]*ChatContext, error) {
+func chatsByIDs(ctx context.Context, c *Client, b *Bot, channelID int64, ids []int64) ([]*ChatContext, error) {
 	msgs, err := c.GetMessages(ctx, channelID, ids)
 	if err != nil {
 		msgs, err = c.getMessagesOneByOne(ctx, channelID, ids)
@@ -197,7 +196,7 @@ func chatsByIDs(ctx context.Context, c clientAPI, b *Bot, channelID int64, ids [
 	return out, nil
 }
 
-func watermarkMembers(ctx context.Context, c clientAPI, channelID, targetID int64, wantRead bool) ([]*User, error) {
+func watermarkMembers(ctx context.Context, c *Client, channelID, targetID int64, wantRead bool) ([]*User, error) {
 	rows, err := c.RawQuery(ctx, chatRoomWatermarksQuery, channelID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -251,7 +250,7 @@ func parseInt64Array(value string) []int64 {
 	return out
 }
 
-func fetchLongText(ctx context.Context, c clientAPI, explicitSerial string, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
+func fetchLongText(ctx context.Context, c *Client, explicitSerial string, channelID, messageID int64, size int, preview string, freshWindow time.Duration) (body []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			body, err = nil, fmt.Errorf("arisa: long text %d: %v", messageID, r)
@@ -321,7 +320,7 @@ func fetchLongText(ctx context.Context, c clientAPI, explicitSerial string, chan
 	}
 }
 
-func cacheLongTextPath(c clientAPI, key longTextKey, file string) {
+func cacheLongTextPath(c *Client, key longTextKey, file string) {
 	if c == nil {
 		return
 	}

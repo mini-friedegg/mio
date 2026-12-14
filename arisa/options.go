@@ -126,12 +126,11 @@ func (cfg *sendConfig) threadID(fallback int64) int64 {
 	return fallback
 }
 
-func (cfg *sendConfig) channel(ctx context.Context, c clientAPI, b *Bot, fallback int64) (int64, error) {
+func (cfg *sendConfig) channel(ctx context.Context, c *Client, b *Bot, fallback int64) (int64, error) {
 	if cfg.target == nil {
 		return fallback, nil
 	}
-	client, _ := c.(*Client)
-	ch, err := cfg.target(ctx, client, b)
+	ch, err := cfg.target(ctx, c, b)
 	if err != nil {
 		return 0, err
 	}

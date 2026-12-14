@@ -112,7 +112,7 @@ func (u *User) IsDefaultProfile() bool {
 }
 
 type Channel struct {
-	client clientAPI
+	client *Client
 	bot    *Bot
 
 	ID          int64

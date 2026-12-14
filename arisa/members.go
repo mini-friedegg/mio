@@ -56,7 +56,7 @@ type userProfile struct {
 }
 
 func (ch *Channel) GetMembers(ctx context.Context) ([]*Member, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]*Member, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]*Member, error) {
 		if ch.IsOpenChat() {
 			return c.openChatMembers(ctx, ch.ID)
 		}

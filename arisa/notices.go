@@ -59,7 +59,7 @@ func (ch *Channel) GetNotices(ctx context.Context) ([]Notice, error) {
 }
 
 func listTalkboardNotices(ctx context.Context, ch *Channel, path string) ([]Notice, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]Notice, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]Notice, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
@@ -72,7 +72,7 @@ func listTalkboardNotices(ctx context.Context, ch *Channel, path string) ([]Noti
 	})
 }
 
-func fetchNoticePins(ctx context.Context, c clientAPI, chatID int64, path string) ([]Notice, error) {
+func fetchNoticePins(ctx context.Context, c *Client, chatID int64, path string) ([]Notice, error) {
 	body, err := talkboardGet(ctx, c, fmt.Sprintf(path, chatID))
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func fetchNoticePins(ctx context.Context, c clientAPI, chatID int64, path string
 	return notices, nil
 }
 
-func fillNoticeText(ctx context.Context, c clientAPI, chatID int64, notices []Notice) {
+func fillNoticeText(ctx context.Context, c *Client, chatID int64, notices []Notice) {
 	for i := range notices {
 		n := &notices[i]
 		if n.PostID == "" || n.Text != "" {
@@ -132,7 +132,7 @@ func fillNoticeText(ctx context.Context, c clientAPI, chatID int64, notices []No
 	}
 }
 
-func talkboardPost(ctx context.Context, c clientAPI, chatID int64, postID string) (Notice, bool) {
+func talkboardPost(ctx context.Context, c *Client, chatID int64, postID string) (Notice, bool) {
 	body, err := talkboardGet(ctx, c, fmt.Sprintf("https://talkboard.kakao.com/web/chats/%d/posts/%s", chatID, postID))
 	if err != nil {
 		return Notice{}, false
@@ -181,7 +181,7 @@ func docText(node map[string]any, b *strings.Builder) {
 }
 
 func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*Notice, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*Notice, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}
@@ -205,7 +205,7 @@ func (ch *Channel) GetNotice(ctx context.Context, postID string) (*Notice, error
 }
 
 func (ch *Channel) GetNoticeAuthors(ctx context.Context, postID string) ([]NoticeAuthor, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) ([]NoticeAuthor, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) ([]NoticeAuthor, error) {
 		if err := c.ensureWebSession(ctx); err != nil {
 			return nil, err
 		}

@@ -26,7 +26,7 @@ type OpenLink struct {
 }
 
 func (ch *Channel) GetOpenLink(ctx context.Context) (*OpenLink, error) {
-	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c clientAPI) (*OpenLink, error) {
+	return callChannel(orBackground(ctx), ch, func(ctx context.Context, c *Client) (*OpenLink, error) {
 		rows, err := c.rawQuery(ctx, roomOpenLinkQuery, 1, ch.ID)
 		if err != nil || len(rows) == 0 {
 			return nil, err

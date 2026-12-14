@@ -7,7 +7,7 @@ import (
 
 const replyLookupTimeout = 15 * time.Second
 
-func replyToChannel(ctx context.Context, c clientAPI, channelID int64, text string, threadID int64) error {
+func replyToChannel(ctx context.Context, c *Client, channelID int64, text string, threadID int64) error {
 	if c == nil {
 		return ErrNoClient
 	}

@@ -52,12 +52,10 @@ func WithDialOptions(opts ...grpc.DialOption) ClientOption {
 	return func(c *clientConfig) { c.dialOptions = append(c.dialOptions, opts...) }
 }
 
-// WithConn makes the client talk over an existing connection instead of dialing.
 func WithConn(conn grpc.ClientConnInterface) ClientOption {
 	return func(c *clientConfig) { c.conn = conn }
 }
 
-// WithHTTPClient makes media downloads and TGT requests use hc instead of the defaults.
 func WithHTTPClient(hc *http.Client) ClientOption {
 	return func(c *clientConfig) { c.httpClient = hc }
 }
@@ -81,8 +79,6 @@ func WithChunkSize(n int) ClientOption {
 	}
 }
 
-// transport is the device side: one gRPC connection and the call settings
-// that go with it.
 type transport struct {
 	addr string
 	conn grpc.ClientConnInterface
@@ -293,7 +289,7 @@ func (c *Client) EnterChannel(ctx context.Context, channelID int64) error {
 	return nil
 }
 
-func sendMediaFiles(ctx context.Context, c clientAPI, channelID int64, files []MediaFile, mode ...MediaMode) error {
+func sendMediaFiles(ctx context.Context, c *Client, channelID int64, files []MediaFile, mode ...MediaMode) error {
 	var total int
 	for _, f := range files {
 		total += len(f.Data)
