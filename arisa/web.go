@@ -30,7 +30,10 @@ func newWebClient(cfg clientConfig) *webClient {
 }
 
 func newSessionClient() *http.Client {
-	jar, _ := cookiejar.New(nil)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return &http.Client{Timeout: webSessionTimeout}
+	}
 	return &http.Client{Jar: jar, Timeout: webSessionTimeout}
 }
 
