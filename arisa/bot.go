@@ -122,6 +122,13 @@ func WithADBSerial(serial string) BotOption {
 	}
 }
 
+func WithAutoRead(enabled bool) BotOption {
+	return func(b *Bot) error {
+		b.autoRead = enabled
+		return nil
+	}
+}
+
 func WithIgnoreMine(ignore bool) BotOption {
 	return func(b *Bot) error {
 		b.ignoreMine = ignore
@@ -167,6 +174,7 @@ type Bot struct {
 
 	prefix         string
 	ignoreMine     bool
+	autoRead       bool
 	reconnectDelay time.Duration
 	handlerTimeout time.Duration
 	seenLimit      int
@@ -199,6 +207,7 @@ type Bot struct {
 	regMu sync.RWMutex
 
 	mu                    sync.Mutex
+	autoReadAt            map[int64]time.Time
 	cooldowns             map[cooldownKey]time.Time
 	cooldownCalls         uint64
 	seen                  map[int64]struct{}
@@ -254,6 +263,7 @@ type cooldownKey struct {
 }
 
 const (
+	autoReadWindow     = 3 * time.Second
 	cooldownLimit      = 4096
 	cooldownSweepEvery = 256
 	cooldownRetention  = 24 * time.Hour
@@ -570,6 +580,9 @@ func (b *Bot) dispatchMessage(parent context.Context, m *MessageEvent) {
 	ctx, cancel := context.WithTimeout(parent, b.handlerDeadline())
 	defer cancel()
 
+	if m.Channel != nil {
+		b.markRoomRead(ctx, m.Channel.ID)
+	}
 	c = newChatContext(ctx, b.client, b, m)
 	b.observeMessageAuthor(c.Context(), c.Channel, c.User)
 	if err := b.handle()(c); err != nil {
@@ -1134,4 +1147,25 @@ func findChannelIDByName(ctx context.Context, c *Client, name string) (int64, er
 		return 0, fmt.Errorf("%w: %s", ErrChannelNotFound, name)
 	}
 	return ids[0], nil
+}
+
+func (b *Bot) markRoomRead(ctx context.Context, channelID int64) {
+	if !b.autoRead || channelID == 0 || b.client == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.autoReadAt == nil {
+		b.autoReadAt = make(map[int64]time.Time)
+	}
+	if last, ok := b.autoReadAt[channelID]; ok && time.Since(last) < autoReadWindow {
+		b.mu.Unlock()
+		return
+	}
+	b.autoReadAt[channelID] = time.Now()
+	b.mu.Unlock()
+	go func() {
+		readCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = b.client.ReadChannel(readCtx, channelID)
+	}()
 }

@@ -185,6 +185,10 @@ func WithPrefix(prefix string) BotOption {
 	return arisa.WithPrefix(prefix)
 }
 
+func WithAutoRead(enabled bool) BotOption {
+	return arisa.WithAutoRead(enabled)
+}
+
 func WithIgnoreMine(ignore bool) BotOption {
 	return arisa.WithIgnoreMine(ignore)
 }

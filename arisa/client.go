@@ -263,6 +263,16 @@ func (c *Client) Reply(ctx context.Context, channelID int64, message string, thr
 	return nil
 }
 
+func (c *Client) ReadChannel(ctx context.Context, channelID int64) error {
+	if !c.ready() {
+		return ErrNoClient
+	}
+	if err := c.EnterChannel(ctx, channelID); err != nil {
+		return err
+	}
+	return c.MarkRead(ctx, channelID)
+}
+
 func (c *Client) MarkRead(ctx context.Context, channelID int64) error {
 	if !c.ready() {
 		return ErrNoClient
