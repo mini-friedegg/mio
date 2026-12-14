@@ -302,6 +302,10 @@ func (c *Client) markReadAfterReply(channelID int64) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		time.Sleep(400 * time.Millisecond)
+		if !c.hasUnread(ctx, channelID) {
+			return
+		}
 		if c.markReadViaGateway(ctx, channelID) {
 			return
 		}
